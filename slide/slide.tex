@@ -1,0 +1,402 @@
+\documentclass[10pt, aspectratio=169]{beamer}
+\usepackage[utf8]{inputenc}
+\usepackage[vietnamese]{babel}
+\usepackage{amsmath}
+\usepackage{amssymb}
+\DeclareUnicodeCharacter{2713}{\ensuremath{\checkmark}}
+\DeclareUnicodeCharacter{2717}{\ensuremath{\times}}
+\usepackage{graphicx}
+\graphicspath{{../}{../Picture/}{../images/}{./}{Picture/}{images/}}
+\usepackage{booktabs}
+\usepackage{caption}
+\usepackage{array}
+
+% --- THEME SETTINGS ---
+\usetheme{Madrid}
+\usecolortheme{default}
+\setbeamertemplate{navigation symbols}{} % Hide navigation symbols
+
+% --- LOGO CONFIGURATION ---
+\logo{\includegraphics[height=0.8cm]{Logo BK.png}}
+
+% --- METADATA ---
+\title[BTL Hệ điều hành -- Simple OS]{HỆ ĐIỀU HÀNH (CO2018) \texorpdfstring{\\}{ } Thiết kế \& Tích hợp Hệ điều hành Mô phỏng}
+\subtitle{Scheduler MLQ, Paging 64-bit, Co-processor DMA (Verilator) \& Ngắt IRQ}
+
+\author[Nhóm L03]{
+  \textbf{Giảng viên hướng dẫn:} Nguyễn Tuấn Huy \texorpdfstring{\quad}{ } (\textbf{Lớp:} L03) \\[0.15cm]
+  \textbf{Thành viên thực hiện:} \\[0.05cm]
+  Võ Khắc Minh Hoàng -- 2411133 \texorpdfstring{\quad $|$ \quad}{, } Nguyễn Tiến Minh Trí -- 2413648 \\
+  Lý Hoàng Phi -- 2412619 \texorpdfstring{\quad $|$ \quad}{, } Ma Đức Hoàng -- 2411081
+}
+
+\institute[HCMUT]{
+  Khoa Khoa học và Kỹ thuật Máy tính \\
+  Trường Đại học Bách Khoa -- ĐHQG TP. Hồ Chí Minh
+}
+
+\date{Tháng 11/2026}
+
+\begin{document}
+
+% ==============================================================================
+% SLIDE 1: TITLE PAGE
+% ==============================================================================
+\begin{frame}
+    \titlepage
+\end{frame}
+
+% ==============================================================================
+% SLIDE 2: AGENDA
+% ==============================================================================
+\begin{frame}{Nội dung trình bày (Agenda)}
+    \tableofcontents
+\end{frame}
+
+% ==============================================================================
+% PHẦN 1: BỘ LẬP LỊCH (SCHEDULER) & ĐỒNG BỘ HÓA (SYNCHRONIZATION)
+% ==============================================================================
+\section{Bộ lập lịch (Scheduler) \& Đồng bộ hóa (Synchronization)}
+
+\begin{frame}[plain]
+    \vfill
+    \centering
+    \begin{beamercolorbox}[sep=12pt,center,shadow=true,rounded=true]{palette primary}
+        \usebeamerfont{title}\LARGE \textbf{Phần 1: Bộ lập lịch (Scheduler) \& Đồng bộ hóa}
+    \end{beamercolorbox}
+    \vspace{0.5cm}
+    \large Hàng đợi \texttt{queue\_t}, lập lịch MLQ 140 mức, quét 2 pha và đồng bộ Mutex
+    \vfill
+\end{frame}
+
+% SLIDE 1.1
+\begin{frame}{1.1 Hàng đợi Tiến trình \& Thuật toán MLQ 2 pha}
+    \begin{columns}[T]
+        \begin{column}{0.51\textwidth}
+            \textbf{Hàng đợi (\texttt{queue.h}, \texttt{queue.c}) \& MLQ (\texttt{sched.c}):}
+            \begin{itemize}
+                \item \texttt{struct queue\_t}: mảng tĩnh \texttt{proc[50]} và \texttt{size}; \texttt{enqueue()} $O(1)$, \texttt{dequeue()}/\texttt{purgequeue()} $O(n)$ dồn trái và gán \texttt{NULL}.
+                \item \texttt{dequeue()} so sánh chặt (\texttt{<}) theo \texttt{prio} $\rightarrow$ bảo toàn \textbf{FIFO / Round-Robin} cùng mức ưu tiên.
+                \item \textbf{MLQ 140 mức} (\texttt{0} cao nhất $\rightarrow$ \texttt{139} thấp nhất), định mức mỗi chu kỳ: $\text{slot}[\text{prio}] = \text{MAX\_PRIO} - \text{prio} = 140 - \text{prio}$.
+                \item \texttt{cpu\_routine()} cấp \texttt{time\_slot} nhịp/lượt; hết lượt gọi \texttt{put\_proc()} trả về cuối hàng đợi.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \centering
+            \textbf{\small Luồng chọn tiến trình \texttt{get\_mlq\_proc()}}
+            \par\vspace{0.08cm}
+            \begin{beamercolorbox}[sep=4pt,rounded=true,shadow=true,wd=\linewidth]{block body}
+                \textbf{\footnotesize Pass 1 -- Ưu tiên \& Giới hạn \texttt{slot}} \\
+                \scriptsize Duyệt \texttt{prio = 0..139}: lấy hàng đợi đầu tiên khác rỗng và \texttt{slot[prio] > 0} $\rightarrow$ \texttt{dequeue()}, \texttt{slot[prio]-{}-}.
+            \end{beamercolorbox}\par\vspace{0.03cm}
+            {\scriptsize $\downarrow$ \textit{Nếu \texttt{proc == NULL} và \texttt{has\_pending == 1}}}\par\vspace{0.03cm}
+            \begin{beamercolorbox}[sep=4pt,rounded=true,shadow=true,wd=\linewidth]{block body}
+                \textbf{\footnotesize Pass 2 -- Reset chu kỳ (Chống Starvation)} \\
+                \scriptsize Khôi phục \texttt{slot[prio] = 140 - prio}, quét lại từ \texttt{prio = 0}.
+            \end{beamercolorbox}\par\vspace{0.03cm}
+            {\scriptsize $\downarrow$ \textit{Nếu \texttt{proc != NULL}}}\par\vspace{0.03cm}
+            \begin{beamercolorbox}[sep=4pt,rounded=true,shadow=true,wd=\linewidth]{palette secondary}
+                \centering\footnotesize \textbf{\texttt{enqueue(\&running\_list, proc)}} $\rightarrow$ Trả về CPU
+            \end{beamercolorbox}\par
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% SLIDE 1.2
+\begin{frame}{1.2 Đồng bộ hóa Đa luồng với Mutex (\texttt{queue\_lock})}
+    \begin{itemize}
+        \item \textbf{Tài nguyên dùng chung:} $N$ luồng \texttt{cpu\_routine}, luồng \texttt{ld\_routine} và syscall cùng truy cập \texttt{mlq\_ready\_queue[]}, \texttt{slot[]}, \texttt{running\_list} và \texttt{proc->krnl}.
+        \item \textbf{Khóa đơn \texttt{queue\_lock}:} Khởi tạo ở \texttt{init\_scheduler()}, hủy ở \texttt{finish\_scheduler()}; tránh \textit{double-dispatch}, lệch \texttt{size} và ghi đè \texttt{slot[]}.
+        \item \textbf{Triệt tiêu Deadlock:} Không lồng khóa với \texttt{timer.c}/\texttt{libmem.c}; kiểm tra biên trước khi khóa và mọi nhánh thoát đều gọi \texttt{unlock()}.
+    \end{itemize}
+    \vspace{0.12cm}
+    \begin{table}[h]
+    \centering
+    \footnotesize
+    \setlength{\tabcolsep}{5pt}
+    \renewcommand{\arraystretch}{1.15}
+    \begin{tabular}{|>{\raggedright\arraybackslash}p{4.3cm}|p{8.4cm}|}
+    \hline
+    \textbf{Hàm trong \texttt{src/sched.c}} & \textbf{Thao tác nguyên tử bên trong \texttt{queue\_lock}} \\ \hline
+    \texttt{get\_mlq\_proc()} & Quét Pass 1/Pass 2, reset \texttt{slot[]}, \texttt{dequeue()}, giảm \texttt{slot}, thêm \texttt{running\_list}. \\ \hline
+    \texttt{put\_mlq\_proc()}, \texttt{add\_mlq\_proc()} & Cập nhật \texttt{proc->krnl}, \texttt{purgequeue(\&running\_list)} (khi put), \texttt{enqueue()}. \\ \hline
+    \texttt{find\_proc\_by\_pid\_safe()} & Tra cứu PCB theo \texttt{pid} trên \texttt{running\_list} cho \texttt{\_\_sys\_memmap()}. \\ \hline
+    \texttt{remove\_running\_proc()}, \texttt{queue\_empty()} & Gỡ PCB khi tiến trình kết thúc (\texttt{os.c}); kiểm tra trạng thái rỗng nhất quán. \\ \hline
+    \end{tabular}
+    \end{table}
+\end{frame}
+
+% SLIDE 1.3: KIỂM THỬ & DEMO PHẦN 1 (1/2)
+\begin{frame}{1.3 Kiểm thử \& Demo: Scheduler \& Synchronization (1/2)}
+
+\end{frame}
+
+% SLIDE 1.3: KIỂM THỬ & DEMO PHẦN 1 (2/2)
+\begin{frame}{1.3 Kiểm thử \& Demo: Scheduler \& Synchronization (2/2)}
+
+\end{frame}
+
+% ==============================================================================
+% PHẦN 2: MEMORY LAYOUT, MMU & KHÔNG GIAN USER / KERNEL
+% ==============================================================================
+\section{Memory Layout, MMU \& Không gian User / Kernel}
+
+\begin{frame}[plain]
+    \vfill
+    \centering
+    \begin{beamercolorbox}[sep=12pt,center,shadow=true,rounded=true]{palette primary}
+        \usebeamerfont{title}\LARGE \textbf{Phần 2: Memory Layout, MMU \& User / Kernel Spaces}
+    \end{beamercolorbox}
+    \vspace{0.5cm}
+    \large Bố cục vùng nhớ 64-bit, phân loại VMA, cô lập \texttt{mode\_bit} và Syscall theo PID
+    \vfill
+\end{frame}
+
+% SLIDE 2.1
+\begin{frame}{2.1 Kiến trúc Không gian Địa chỉ 64-bit \& Phân loại VMA}
+    \begin{columns}[T]
+        \begin{column}{0.52\textwidth}
+            \textbf{Thiết kế bố cục bộ nhớ (\texttt{mm64.c}, \texttt{mm-vm.c}):}
+            \begin{itemize}
+                \item \textbf{Tách miền User / Kernel (57-bit canonical):} User ở vùng thấp (\texttt{caller->mm}); Kernel từ \texttt{0xffff800000000000} (\texttt{krnl->mm} dùng chung).
+                \item \textbf{User VMA (\textit{macOS-style}):} Chia 3 VMA theo kích thước (mỗi VMA rộng 1 GiB = \texttt{BIT\_ULL(30)}), giảm phân mảnh và thuận tiện quản lý DMA buffer.
+                \item \textbf{Cấp phát User (\texttt{ALLOC}):} \texttt{\_\_alloc()} tìm khoảng trống trong \texttt{vm\_freerg\_list}; thiếu thì gọi \texttt{SYSMEM\_INC\_OP} $\rightarrow$ \texttt{inc\_vma\_limit()}.
+                \item \textbf{Cấp phát Kernel (\texttt{KMALLOC}):} \texttt{vm\_map\_kernel()} cấp các frame vật lý liên tiếp (\texttt{find\_free\_frame\_run}), tận dụng phần trống trang đã map.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.45\textwidth}
+            \centering
+            \textbf{Sơ đồ Virtual Address Space}
+            \vspace{0.15cm}
+            \begin{table}[h]
+            \centering
+            \footnotesize
+            \setlength{\tabcolsep}{4pt}
+            \renewcommand{\arraystretch}{1.28}
+            \begin{tabular}{|p{5.8cm}|}
+            \hline
+            \centering \textbf{KERNEL SPACE} (\texttt{mode\_bit = 0}) \tabularnewline
+            \centering \scriptsize \texttt{0xffff800000000000} -- \texttt{0xffffffffffffffff} \tabularnewline
+            \centering \scriptsize Dùng chung qua \texttt{krnl->mm}, frame liên tiếp \tabularnewline \hline
+            \centering \textit{Vùng Non-canonical / Unmapped} \tabularnewline \hline
+            \centering \textbf{USER -- LARGE VMA} (\texttt{0x80000000}) \tabularnewline
+            \centering \scriptsize Kích thước $> 4096$ bytes \tabularnewline \hline
+            \centering \textbf{USER -- MEDIUM VMA} (\texttt{0x40000000}) \tabularnewline
+            \centering \scriptsize $1024 < \text{Size} \le 4096$ bytes \tabularnewline \hline
+            \centering \textbf{USER -- SMALL VMA} (\texttt{0x00000000}) \tabularnewline
+            \centering \scriptsize $1 \le \text{Size} \le 1024$ bytes \tabularnewline \hline
+            \end{tabular}
+            \end{table}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% SLIDE 2.2
+\begin{frame}{2.2 Kiểm soát Truy cập, Syscall theo PID \& Thu hồi Bộ nhớ}
+    \begin{itemize}
+        \item \textbf{Cô lập quyền truy cập (\texttt{mode\_bit}):} User region mang \texttt{mode\_bit = 1}, Kernel mang \texttt{mode\_bit = 0}. Lệnh \texttt{READ}/\texttt{WRITE} chỉ chấp nhận vùng User (\texttt{get\_user\_address}).
+        \item \textbf{Giao tiếp User $\leftrightarrow$ Kernel:} Thực hiện qua \texttt{COPY\_FROM\_USER} và \texttt{COPY\_TO\_USER}; \texttt{copy\_region\_data()} kiểm tra trọn dải nguồn--đích và trạng thái DMA trước khi chép.
+        \item \textbf{System Call theo PID (\texttt{syscall.c}, \texttt{sys\_mem.c}):} User gọi \texttt{\_syscall(krnl, pid, 17, \&regs)} không truyền con trỏ PCB; \texttt{\_\_sys\_memmap()} tra PCB an toàn qua \texttt{find\_proc\_by\_pid\_safe(pid)}.
+        \item \textbf{Thu hồi \& Đồng bộ (\texttt{libmem.c}):} \texttt{FREE} gom vùng kề về \texttt{vm\_freerg\_list}; \texttt{SYSMEM\_KFREE\_OP} giảm \texttt{kernel\_users} (chỉ trả frame khi $= 0$); luôn khóa theo thứ tự \texttt{mmvm\_lock} $\rightarrow$ \texttt{kmm\_lock}.
+    \end{itemize}
+    \par\vspace{0.15cm}
+    \noindent\makebox[\textwidth][c]{%
+    \begin{beamercolorbox}[sep=5pt,center,rounded=true,shadow=true,wd=0.90\textwidth]{block body}
+        \footnotesize \textbf{Bảng Syscall (\texttt{syscall.tbl}):} \quad \texttt{0-sys\_listsyscall} \quad $|$ \quad \texttt{17-sys\_memmap} (\texttt{INC}, \texttt{IO\_READ/WRITE}, \texttt{KMALLOC/KFREE}, \texttt{COPY}, \texttt{DMA})
+    \end{beamercolorbox}}
+\end{frame}
+
+% SLIDE 2.3: KIỂM THỬ & DEMO PHẦN 2 (1/2)
+\begin{frame}{2.3 Kiểm thử \& Demo: MMU, User/Kernel \& Syscall (1/2)}
+
+\end{frame}
+
+% SLIDE 2.3: KIỂM THỬ & DEMO PHẦN 2 (2/2)
+\begin{frame}{2.3 Kiểm thử \& Demo: MMU, User/Kernel \& Syscall (2/2)}
+
+\end{frame}
+
+% ==============================================================================
+% PHẦN 3: PHÂN TRANG ĐA CẤP 64-BIT (MULTI-LEVEL PAGING)
+% ==============================================================================
+\section{Phân trang Đa cấp 64-bit (Multi-level Paging)}
+
+\begin{frame}[plain]
+    \vfill
+    \centering
+    \begin{beamercolorbox}[sep=12pt,center,shadow=true,rounded=true]{palette primary}
+        \usebeamerfont{title}\LARGE \textbf{Phần 3: Phân trang Đa cấp 64-bit (Multi-level Paging)}
+    \end{beamercolorbox}
+    \vspace{0.5cm}
+    \large Phân trang 5 cấp 57-bit, Demand Allocation, quản lý PTE và vật lý \texttt{MEMPHY}
+    \vfill
+\end{frame}
+
+% SLIDE 3.1
+\begin{frame}{3.1 Phân tách Địa chỉ 5 cấp \& Demand Allocation}
+    \begin{table}[h]
+    \centering
+    \small
+    \setlength{\tabcolsep}{6pt}
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabular}{|l|c|c|c|c|c|c|}
+    \hline
+    \textbf{Trường địa chỉ} & \textbf{PGD} & \textbf{P4D} & \textbf{PUD} & \textbf{PMD} & \textbf{PT} & \textbf{OFFSET} \\ \hline
+    \textbf{Vị trí bit} & 56--48 & 47--39 & 38--30 & 29--21 & 20--12 & 11--0 \\ \hline
+    \textbf{Độ rộng} & 9 bit & 9 bit & 9 bit & 9 bit & 9 bit & 12 bit (4\,KB) \\ \hline
+    \end{tabular}
+    \end{table}
+    \vspace{0.1cm}
+    \begin{itemize}
+        \item \textbf{Phân trang 5 cấp (\texttt{mm64.h}, \texttt{mm64.c}):} Mỗi bảng chứa $2^9 = 512$ entries (\texttt{PAGING64\_TABLE\_ENTRIES}); kích thước trang $2^{12} = 4096$ bytes.
+        \item \textbf{Xác thực Canonical 57-bit:} \texttt{get\_pd\_from\_address()} kiểm tra phần bit cao hợp lệ trước khi dịch bit tách 5 chỉ số \texttt{PGD} $\rightarrow$ \texttt{PT}.
+        \item \textbf{Demand Allocation (\texttt{get\_pte\_ptr}):} Duyệt từng cấp và chỉ \texttt{calloc()} bảng con khi ghi ánh xạ (\texttt{create = true}), tránh cấp phát dư toàn cây.
+        \item \textbf{Thống kê MMU (\texttt{print\_mmu\_stats}):} Theo dõi dung lượng bảng trang (\texttt{mmu\_page\_table\_bytes}), số lần đọc entry (\texttt{pte\_lookup\_reads}) và I/O RAM.
+    \end{itemize}
+\end{frame}
+
+% SLIDE 3.2
+\begin{frame}{3.2 Quản lý PTE, Ánh xạ \texttt{MEMPHY} \& Khung Swapping}
+    \begin{columns}[T]
+        \begin{column}{0.53\textwidth}
+            \small
+            \textbf{Ánh xạ trang \& Bộ nhớ vật lý (\texttt{mm64.c}, \texttt{mm-memphy.c}):}
+            \begin{itemize}
+                \item \textbf{PTE 32-bit hiệu dụng:} Cờ \texttt{Present} (b31), \texttt{Swapped} (b30), \texttt{Dirty} (b28), \texttt{FPN} (b12..0, tối đa 8192 frame); $\text{PhysAddr} = \text{FPN} \times 4096 + \text{Offset}$.
+                \item \textbf{Ánh xạ an toàn (\texttt{vm\_map\_ram}):} \texttt{alloc\_pages\_range()} rút frame từ \texttt{free\_fp\_list} $\rightarrow$ \texttt{vmap\_page\_range()} gọi \texttt{pte\_set\_fpn()}, rollback sạch nếu lỗi.
+                \item \textbf{Quản lý \texttt{MEMPHY}:} \texttt{init\_memphy()} định dạng \texttt{free\_fp\_list}; \texttt{MEMPHY\_read/write()} kiểm tra biên và đếm \texttt{data\_reads}/\texttt{data\_writes}.
+                \item \textbf{Khung Swapping FIFO:} Thiết kế sẵn \texttt{find\_victim\_page()}, \texttt{pte\_set\_swap()}, \texttt{\_\_swap\_cp\_page()} phục vụ thay thế trang khi cạn RAM.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.44\textwidth}
+            \centering
+            \vspace{-0.15cm}
+            \textbf{\small Chu trình Cấp phát \& Ánh xạ}
+            \par\vspace{0.05cm}
+            \begin{beamercolorbox}[sep=3pt,rounded=true,shadow=true,wd=\linewidth]{block body}
+                \centering\footnotesize \textbf{1. \texttt{inc\_vma\_limit()}} \\
+                \scriptsize Kiểm tra không chồng lấn (\texttt{validate\_overlap\_vm\_area})
+            \end{beamercolorbox}\par\vspace{0.01cm}
+            {\scriptsize $\downarrow$}\par\vspace{0.01cm}
+            \begin{beamercolorbox}[sep=3pt,rounded=true,shadow=true,wd=\linewidth]{block body}
+                \centering\footnotesize \textbf{2. \texttt{alloc\_pages\_range()}} \\
+                \scriptsize Rút đủ frame trống từ \texttt{mram->free\_fp\_list}
+            \end{beamercolorbox}\par\vspace{0.01cm}
+            {\scriptsize $\downarrow$}\par\vspace{0.01cm}
+            \begin{beamercolorbox}[sep=3pt,rounded=true,shadow=true,wd=\linewidth]{block body}
+                \centering\footnotesize \textbf{3. \texttt{vmap\_page\_range()} + \texttt{pte\_set\_fpn()}} \\
+                \scriptsize Cấp nhánh bảng trang theo nhu cầu \& ghi FPN
+            \end{beamercolorbox}\par\vspace{0.01cm}
+            {\scriptsize $\downarrow$}\par\vspace{0.01cm}
+            \begin{beamercolorbox}[sep=3pt,rounded=true,shadow=true,wd=\linewidth]{palette secondary}
+                \centering\footnotesize \textbf{4. \texttt{MEMPHY\_read/write()}} (RAM vật lý)
+            \end{beamercolorbox}\par
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% SLIDE 3.3: KIỂM THỬ & DEMO PHẦN 3 (1/2)
+\begin{frame}{3.3 Kiểm thử \& Demo: Multi-level Paging 64-bit (1/2)}
+
+\end{frame}
+
+% SLIDE 3.3: KIỂM THỬ & DEMO PHẦN 3 (2/2)
+\begin{frame}{3.3 Kiểm thử \& Demo: Multi-level Paging 64-bit (2/2)}
+
+\end{frame}
+
+% ==============================================================================
+% PHẦN 4: CO-PROCESSOR DMA (VERILATOR RTL) & NGẮT PHẦN CỨNG (IRQ)
+% ==============================================================================
+\section{Co-processor DMA (Verilator RTL) \& Ngắt phần cứng (IRQ)}
+
+\begin{frame}[plain]
+    \vfill
+    \centering
+    \begin{beamercolorbox}[sep=12pt,center,shadow=true,rounded=true]{palette primary}
+        \usebeamerfont{title}\LARGE \textbf{Phần 4: Co-processor DMA (Verilator) \& Ngắt IRQ}
+    \end{beamercolorbox}
+    \vspace{0.5cm}
+    \large Tách phân đoạn theo trang 4\,KB, cầu nối DPI-C, ngắt \texttt{SIGRTMIN} và tích hợp \texttt{-EAGAIN}
+    \vfill
+\end{frame}
+
+% SLIDE 4.1
+\begin{frame}{4.1 Kiến trúc Co-processor DMA \& Cầu nối RTL Verilator}
+    \begin{beamercolorbox}[sep=6pt,center,rounded=true,shadow=true]{block body}
+        \scriptsize \textbf{\texttt{cpu.c}} (\texttt{dma\_memcpy}) $\rightarrow$ \textbf{\texttt{libmem.c}} (dịch \& cắt 4\,KB) $\rightarrow$ \textbf{\texttt{sysbus.c}} (\texttt{dma\_submit}) $\rightarrow$ \textbf{Worker} $\rightarrow$ \textbf{\texttt{Vdma\_top}} $\leftrightarrow$ \textbf{DPI-C / RAM}
+    \end{beamercolorbox}
+    \vspace{0.2cm}
+    \begin{itemize}
+        \item \textbf{Bất đồng bộ (Non-blocking):} Luồng \texttt{co\_processor} (\texttt{dma\_worker\_loop}) chạy độc lập; \texttt{dma\_submit()} đẩy \texttt{dma\_req} vào hàng đợi FIFO (\texttt{g\_q\_lock}/\texttt{g\_q\_cond}) và giải phóng CPU chạy lệnh khác ngay.
+        \item \textbf{Dịch địa chỉ \& Cắt biên trang (\texttt{submit\_dma\_copy}):} Chip RTL không có MMU nên \texttt{libmem.c} dịch \texttt{vaddr} $\rightarrow$ \texttt{paddr}, tự tách dữ liệu vượt biên 4096\,B thành mảng \texttt{dma\_segment[]}.
+        \item \textbf{Cầu nối Verilator \& DPI-C (\texttt{dpi\_rtl.cpp}, \texttt{sysbus.c}):} Nạp descriptor vào \texttt{Vdma\_top}, kích xung nhịp FSM và đọc/ghi trực tiếp OS RAM qua \texttt{dpi\_bank\_read32/write32\_legacy}.
+        \item \textbf{An toàn bus:} \texttt{dma\_bus\_begin()}/\texttt{dma\_bus\_end()} kiểm tra biên, hỗ trợ beat lẻ $< 4$\,B và đồng bộ tín hiệu hoàn tất qua \texttt{dma\_done\_callback()}.
+    \end{itemize}
+\end{frame}
+
+% SLIDE 4.2
+\begin{frame}{4.2 Ngắt phần cứng (\texttt{SIGRTMIN}) \& Tích hợp Scheduler / Memory}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{\small Cơ chế Ngắt phần cứng (\texttt{sysbus.c})}
+                \small
+                \begin{itemize}
+                    \item \textbf{Phát ngắt định hướng (\texttt{dma\_raise\_irq}):} Ghi \texttt{irq\_pid}/\texttt{irq\_cpu} atomic, gửi \texttt{SIGRTMIN} qua \texttt{pthread\_sigqueue()} về đúng CPU khởi tạo.
+                    \item \textbf{ISR an toàn (\texttt{dma\_irq\_handler}):} Chuẩn \textit{async-signal-safe} (không \texttt{printf}/mutex), ghi lỗi vào \texttt{dma\_pid\_error[pid]} và gọi \texttt{sem\_post(\&irq\_ack)}.
+                    \item \textbf{Bắt tay \& Dừng an toàn:} Worker chờ \texttt{sem\_wait(\&irq\_ack)} mới gỡ \texttt{dma\_req}; \texttt{dma\_unregister\_cpu()} đợi xong hết request trước khi CPU thoát.
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{block}{\small Tích hợp Memory \& Scheduler (\texttt{libmem.c}, \texttt{os.c})}
+                \small
+                \begin{itemize}
+                    \item \textbf{Chống Data Hazard:} Kiểm tra \texttt{dma\_regions\_busy()} / \texttt{dma\_address\_busy()} trước \texttt{read}, \texttt{write}, \texttt{free}, \texttt{copy\_*} và \texttt{free\_pcb\_memph()}.
+                    \item \textbf{Cơ chế \texttt{-EAGAIN} (No Busy-Wait):} Nếu vùng nhớ đang bận DMA $\rightarrow$ trả \texttt{-EAGAIN}, \texttt{cpu.c} lùi \texttt{pc-{}-} và \texttt{os.c} đặt \texttt{time\_left = 0} nhường CPU.
+                    \item \textbf{Xử lý lỗi truyền:} CPU kiểm tra \texttt{dma\_take\_error(pid)} để hủy tiến trình nếu DMA báo lỗi.
+                \end{itemize}
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% SLIDE 4.3: KIỂM THỬ & DEMO PHẦN 4 (1/2)
+\begin{frame}{4.3 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (1/2)}
+
+\end{frame}
+
+% SLIDE 4.3: KIỂM THỬ & DEMO PHẦN 4 (2/2)
+\begin{frame}{4.3 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (2/2)}
+
+\end{frame}
+
+% ==============================================================================
+% TỔNG KẾT & Q&A (1 SLIDE)
+% ==============================================================================
+\section{Tổng kết \& Hỏi đáp}
+
+\begin{frame}{Tổng kết Kết quả Tích hợp Toàn hệ thống}
+    \begin{table}[h]
+    \centering
+    \footnotesize
+    \setlength{\tabcolsep}{5pt}
+    \renewcommand{\arraystretch}{1.18}
+    \begin{tabular}{|l|p{7.8cm}|c|}
+    \hline
+    \textbf{Phân hệ} & \textbf{Kết quả tích hợp \& kiểm chứng} & \textbf{Trạng thái} \\ \hline
+    \textbf{Scheduler \& Mutex} & MLQ 140 mức, Pass 1/Pass 2 chống starvation, \texttt{queue\_lock} đa CPU (\texttt{sched*}, \texttt{sched\_slot\_reset}). & ✓ Đạt \\ \hline
+    \textbf{MMU \& User/Kernel} & Tách miền 64-bit, 3 VMA, cô lập \texttt{mode\_bit}, syscall theo PID (\texttt{os\_syscall*}, \texttt{os\_sc}). & ✓ Đạt \\ \hline
+    \textbf{Paging 64-bit} & Phân trang 5 cấp + Demand Allocation, chạy ổn định cả RAM nhỏ 1K/4K (\texttt{os\_1\_mlq\_paging*}). & ✓ Đạt \\ \hline
+    \textbf{DMA RTL \& IRQ} & Verilator + DPI-C bất đồng bộ, ngắt \texttt{SIGRTMIN}, chống hazard \texttt{-EAGAIN} (\texttt{dma\_testbench}, \texttt{os\_2*}). & ✓ Đạt \\ \hline
+    \end{tabular}
+    \end{table}
+    \par\vspace{0.25cm}
+    \noindent\makebox[\textwidth][c]{%
+    \begin{beamercolorbox}[sep=9pt,center,shadow=true,rounded=true,wd=0.80\textwidth]{palette primary}
+        \Large \textbf{CẢM ƠN THẦY VÀ CÁC BẠN ĐÃ LẮNG NGHE!} \\[0.1cm]
+        \normalsize Mời Thầy và các bạn đặt câu hỏi (Q\&A)
+    \end{beamercolorbox}}
+\end{frame}
+
+\end{document}

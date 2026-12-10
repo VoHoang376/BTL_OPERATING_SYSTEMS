@@ -5,3 +5,15 @@ os
 Thumbs.db
 
 .vscode/
+printf "\n# LaTeX build artifacts\n*.aux\n*.log\n*.nav\n*.out\n*.snm\n*.toc\n*.synctex.gz\n" >> .gitignore
+
+# LaTeX build artifacts
+*.aux
+*.log
+*.nav
+*.out
+*.snm
+*.toc
+*.synctex.gz
+*.fdb_latexmk
+*.fls
