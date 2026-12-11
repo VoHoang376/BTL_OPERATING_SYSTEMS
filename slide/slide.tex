@@ -406,14 +406,73 @@
     \end{columns}
 \end{frame}
 
-% SLIDE 4.3: KIỂM THỬ & DEMO PHẦN 4 (1/2)
-\begin{frame}{4.3 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (1/2)}
-
+% SLIDE 4.3: KIỂM THỬ & DEMO PHẦN 4 (1/4)
+\begin{frame}{4.3 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (1/4)}
+    \textbf{Đánh giá hiệu năng giảm tải CPU (Programmed I/O vs. DMA + IRQ):}
+    \vspace{0.15cm}
+    \begin{table}[h]
+    \centering
+    \footnotesize
+    \setlength{\tabcolsep}{5pt}
+    \renewcommand{\arraystretch}{1.22}
+    \begin{tabular}{|>{\raggedright\arraybackslash}p{2.8cm}|p{4.4cm}|p{5.2cm}|}
+    \hline
+    \textbf{Tiêu chí} & \textbf{CPU (Programmed I/O)} & \textbf{Co-processor DMA + IRQ} \\ \hline
+    \textbf{Chiếm dụng CPU} & Bận hoàn toàn suốt vòng lặp đọc/ghi dữ liệu. & Chỉ khởi tạo 1 lần, sau đó chạy song song lệnh khác (\texttt{calc}). \\ \hline
+    \textbf{Đồng bộ hoàn tất} & Chờ đồng bộ hoặc kiểm tra vòng (\textit{polling}). & Ngắt bất đồng bộ \texttt{SIGRTMIN}, loại bỏ hoàn toàn \textit{polling}. \\ \hline
+    \textbf{Dữ liệu đa trang} &s CPU tự dịch địa chỉ và lặp từng phần tử. & Tự động cắt \texttt{dma\_segment} tại biên trang \texttt{4096\,B}. \\ \hline
+    \textbf{Toàn vẹn dữ liệu} & Tuần tự nên không có xung đột ngầm. & Kiểm tra \texttt{dma\_regions\_busy}, trả \texttt{-EAGAIN} tới khi xong IRQ. \\ \hline
+    \textbf{Mở rộng đa nhân} & Khó song song khi nhiều tiến trình copy lớn. & Hàng đợi có \texttt{mutex}, định tuyến ngắt về đúng nhân CPU. \\ \hline
+    \end{tabular}
+    \end{table}
+    \vspace{0.08cm}
+    \noindent\makebox[\textwidth][c]{%
+    \begin{beamercolorbox}[sep=4pt,center,rounded=true,shadow=true,wd=0.90\textwidth]{block body}
+        \footnotesize \textbf{Nhận xét:} Tách tác vụ truyền dữ liệu sang mạch RTL giúp giảm tải CPU và tăng thông lượng đa nhân.
+    \end{beamercolorbox}}
 \end{frame}
 
-% SLIDE 4.3: KIỂM THỬ & DEMO PHẦN 4 (2/2)
-\begin{frame}{4.3 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (2/2)}
+% SLIDE 4.3: KIỂM THỬ & DEMO PHẦN 4 (2/4) — DEMO 1
+\begin{frame}{4.3 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (2/4)}
+    \centering
+    \vspace{0.05cm}
+    \includegraphics[width=0.94\textwidth, height=0.72\textheight, keepaspectratio]{Picture/Demo_1.png}
+    \par\vspace{0.18cm}
+    {\small \textbf{Demo 1:} \texttt{./dma\_testbench} (copy \texttt{512\,B}, \texttt{PASS}) và \texttt{./os os\_dma} (copy \texttt{64\,B} bất đồng bộ, \texttt{ok=1, failed=0}).}
+\end{frame}
 
+% SLIDE 4.3: KIỂM THỬ & DEMO PHẦN 4 (3/4)
+\begin{frame}{4.3 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (3/4)}
+    \textbf{Kết quả thực nghiệm DMA \& Kiểm thử tích hợp tổng thể:}
+    \vspace{0.1cm}
+    \begin{table}[h]
+    \centering
+    \footnotesize
+    \setlength{\tabcolsep}{4.5pt}
+    \renewcommand{\arraystretch}{1.2}
+    \begin{tabular}{|>{\raggedright\arraybackslash}p{3.5cm}|p{7.7cm}|c|}
+    \hline
+    \textbf{Kịch bản kiểm thử} & \textbf{Kết quả thực nghiệm \& Quan sát} & \textbf{Đánh giá} \\ \hline
+    \texttt{os\_dma} \newline {\scriptsize (Cơ bản, 1 CPU)} & Copy \texttt{64\,B} xen kẽ \texttt{calc}; \texttt{read} sớm tự thử lại qua \texttt{-EAGAIN}, đọc đúng dữ liệu; \texttt{interrupts handled: 1 (ok=1, failed=0)}. & ✓ Đạt \\ \hline
+    \texttt{os\_dma\_adv} \newline {\scriptsize (2 CPU, vượt biên trang)} & Copy \texttt{6000\,B} tự tách 2 đoạn (\texttt{4096 + 1904\,B}) song song với DMA vùng \texttt{kmalloc}; ngắt về đúng CPU (\texttt{ok=2, failed=0}). & ✓ Đạt \\ \hline
+    \texttt{dma\_testbench} \newline {\scriptsize (DMA độc lập)} & Copy \texttt{512\,B} (\texttt{0x1000} $\rightarrow$ \texttt{0x2000}); dữ liệu đích khớp mẫu (\texttt{0x01..0x08}), kết luận \texttt{PASS}. & ✓ Đạt \\ \hline
+    \texttt{os\_2\_mlq\_paging} \& \texttt{os\_2\_singleCPU*} & Tích hợp toàn OS (6/6 proc trên 4 CPU; 5/5 proc trên 1 CPU); \texttt{m2s} gọi \texttt{dma\_memcpy}, ghi nhận đủ 2 IRQ (\texttt{ok=2, failed=0}). & ✓ Đạt \\ \hline
+    \end{tabular}
+    \end{table}
+    \vspace{0.08cm}
+    \noindent\makebox[\textwidth][c]{%
+    \begin{beamercolorbox}[sep=4pt,center,rounded=true,shadow=true,wd=0.92\textwidth]{block body}
+        \footnotesize \textbf{Kết luận:} Đường truyền DMA, tách biên trang, toàn vẹn dữ liệu và cơ chế acknowledge IRQ đạt 100\% (\texttt{failed=0}).
+    \end{beamercolorbox}}
+\end{frame}
+
+% SLIDE 4.3: KIỂM THỬ & DEMO PHẦN 4 (4/4) — DEMO 2
+\begin{frame}{4.3 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (4/4)}
+    \centering
+    \vspace{0.05cm}
+    \includegraphics[width=0.94\textwidth, height=0.72\textheight, keepaspectratio]{Picture/Demo_2.png}
+    \par\vspace{0.18cm}
+    {\small \textbf{Demo 2:} \texttt{./os os\_dma\_adv} (\texttt{6000\,B} tách \texttt{4096+1904\,B}, 2 CPU) và \texttt{./os os\_2\_mlq\_paging} (4 CPU, \texttt{ok=2, failed=0}).}
 \end{frame}
 
 % ==============================================================================

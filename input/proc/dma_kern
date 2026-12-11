@@ -1,0 +1,13 @@
+1 12
+kmalloc 512 0
+kmalloc 512 1
+alloc 512 2
+write 88 2 0
+copy_from_user 2 0 0 128
+dma_memcpy 0 1 0 128
+calc
+copy_to_user 1 2 128 128
+read 2 128 3
+free 0
+free 1
+free 2
