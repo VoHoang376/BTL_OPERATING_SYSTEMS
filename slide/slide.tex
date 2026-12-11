@@ -35,7 +35,7 @@
   Trường Đại học Bách Khoa -- ĐHQG TP. Hồ Chí Minh
 }
 
-\date{Tháng 11/2026}
+\date{Tháng 12/2026}
 
 \begin{document}
 
@@ -73,7 +73,7 @@
 \begin{frame}{1.1 Hàng đợi Tiến trình \& Thuật toán MLQ 2 pha}
     \begin{columns}[T]
         \begin{column}{0.51\textwidth}
-            \textbf{Hàng đợi (\texttt{queue.h}, \texttt{queue.c}) \& MLQ (\texttt{sched.c}):}
+            \textbf{Hàng đợi \& MLQ:}
             \begin{itemize}
                 \item \texttt{struct queue\_t}: mảng tĩnh \texttt{proc[50]} và \texttt{size}; \texttt{enqueue()} $O(1)$, \texttt{dequeue()}/\texttt{purgequeue()} $O(n)$ dồn trái và gán \texttt{NULL}.
                 \item \texttt{dequeue()} so sánh chặt (\texttt{<}) theo \texttt{prio} $\rightarrow$ bảo toàn \textbf{FIFO / Round-Robin} cùng mức ưu tiên.
@@ -92,7 +92,7 @@
             {\scriptsize $\downarrow$ \textit{Nếu \texttt{proc == NULL} và \texttt{has\_pending == 1}}}\par\vspace{0.03cm}
             \begin{beamercolorbox}[sep=4pt,rounded=true,shadow=true,wd=\linewidth]{block body}
                 \textbf{\footnotesize Pass 2 -- Reset chu kỳ (Chống Starvation)} \\
-                \scriptsize Khôi phục \texttt{slot[prio] = 140 - prio}, quét lại từ \texttt{prio = 0}.
+                \scriptsize Khôi phục \texttt{slot[prio] = 140 - prio}, quét lại $\rightarrow$ \texttt{dequeue()}, \texttt{slot[prio]--}.
             \end{beamercolorbox}\par\vspace{0.03cm}
             {\scriptsize $\downarrow$ \textit{Nếu \texttt{proc != NULL}}}\par\vspace{0.03cm}
             \begin{beamercolorbox}[sep=4pt,rounded=true,shadow=true,wd=\linewidth]{palette secondary}
@@ -126,14 +126,43 @@
     \end{table}
 \end{frame}
 
-% SLIDE 1.3: KIỂM THỬ & DEMO PHẦN 1 (1/2)
-\begin{frame}{1.3 Kiểm thử \& Demo: Scheduler \& Synchronization (1/2)}
-
+% SLIDE 1.3: KIỂM THỬ & DEMO PHẦN 1 (1/3)
+\begin{frame}{1.3 Kiểm thử \& Demo: Scheduler \& Synchronization }
+    \centering
+    \vspace{0.15cm}
+    \includegraphics[width=0.88\textwidth, height=5.1cm, keepaspectratio]{Picture/sched_sched_1_input.png}
+    \par\vspace{0.25cm}
+    {\small \textbf{Cấu hình đầu vào:} \texttt{input/sched\_1} (1 CPU, \texttt{time\_slot=2}, 5 tiến trình) và \texttt{input/sched} (2 CPU, \texttt{time\_slot=4}, 4 tiến trình).}
 \end{frame}
 
-% SLIDE 1.3: KIỂM THỬ & DEMO PHẦN 1 (2/2)
-\begin{frame}{1.3 Kiểm thử \& Demo: Scheduler \& Synchronization (2/2)}
+% SLIDE 1.3: KIỂM THỬ & DEMO PHẦN 1 (2/3) — KẾT QUẢ TESTCASE sched_1
+\begin{frame}{1.3 Kiểm thử \& Demo: Scheduler \& Synchronization }
+    \begin{columns}[c, onlytextwidth]
+        \begin{column}{0.49\textwidth}
+            \centering
+            \includegraphics[width=\linewidth, height=0.78\textheight, keepaspectratio]{Picture/sched_1_1.png}
+        \end{column}
+        \begin{column}{0.49\textwidth}
+            \centering
+            % Lưu ý: ảnh shed_1_2.png chứa phần log tiếp theo (t=42..57) của sched_1
+            \includegraphics[width=\linewidth, height=0.78\textheight, keepaspectratio]{Picture/shed_1_2.png}
+        \end{column}
+    \end{columns}
+\end{frame}
 
+% SLIDE 1.3: KIỂM THỬ & DEMO PHẦN 1 (3/3) — KẾT QUẢ TESTCASE sched
+\begin{frame}{1.3 Kiểm thử \& Demo: Scheduler \& Synchronization }
+    \begin{columns}[c, onlytextwidth]
+        \begin{column}{0.49\textwidth}
+            \centering
+            \includegraphics[width=\linewidth, height=0.78\textheight, keepaspectratio]{Picture/shed_1.png}
+        \end{column}
+        \begin{column}{0.49\textwidth}
+            \centering
+            % Lưu ý: ảnh sched_1_2.png chứa phần log tiếp theo (t=18..26, 2 CPU) của sched
+            \includegraphics[width=\linewidth, height=0.78\textheight, keepaspectratio]{Picture/sched_1_2.png}
+        \end{column}
+    \end{columns}
 \end{frame}
 
 % ==============================================================================
