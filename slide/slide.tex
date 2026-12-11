@@ -532,15 +532,107 @@
     \end{tikzpicture}
 \end{frame}
 
+
 % SLIDE 2.4: KIỂM THỬ & DEMO PHẦN 2 (1/2)
 \begin{frame}{2.4 Kiểm thử \& Demo: MMU, User/Kernel \& Syscall (1/2)}
+    \begin{columns}[T, onlytextwidth]
+        \begin{column}{0.32\textwidth}
+            \centering
+            {\small\textbf{Cấu hình hệ thống}}
+            \par\vspace{0.12cm}
+            \includegraphics[
+                viewport=0 0 270 182,
+                clip,
+                width=\linewidth,
+                height=4.2cm,
+                keepaspectratio
+            ]{Picture/mmu_config_crop.png}
+        \end{column}
 
+        \begin{column}{0.32\textwidth}
+            \centering
+            {\small\textbf{Chương trình \texttt{m0s}}}
+            \par\vspace{0.12cm}
+            \includegraphics[
+                viewport=0 0 270 126,
+                clip,
+                width=\linewidth,
+                height=4.2cm,
+                keepaspectratio
+            ]{Picture/mmu_m0s_crop.png}
+        \end{column}
+
+        \begin{column}{0.32\textwidth}
+            \centering
+            {\small\textbf{Chương trình \texttt{m1s}}}
+            \par\vspace{0.12cm}
+            \includegraphics[
+                viewport=0 0 270 128,
+                clip,
+                width=\linewidth,
+                height=4.2cm,
+                keepaspectratio
+            ]{Picture/mmu_m1s_crop.png}
+        \end{column}
+    \end{columns}
+
+    \par\vspace{0.25cm}
+    
+    {\centering\small
+        \textbf{Cấu hình đầu vào:}
+        \texttt{os\_1\_singleCPU\_mlq\_paging}
+        (1 CPU, \texttt{time\_slot=2}, RAM 1\,MiB,
+        8 tiến trình).\\[3pt]
+        
+        \textbf{Mục tiêu kiểm thử:}
+        Cấp phát, giải phóng, tái sử dụng và kiểm tra
+        giới hạn vùng nhớ User.
+    \par}
 \end{frame}
+
 
 % SLIDE 2.4: KIỂM THỬ & DEMO PHẦN 2 (2/2)
 \begin{frame}{2.4 Kiểm thử \& Demo: MMU, User/Kernel \& Syscall (2/2)}
+    \centering
+    \vspace{0.05cm}
+    
+    \includegraphics[
+        width=0.94\textwidth,
+        height=0.45\textheight,
+        keepaspectratio
+    ]{Picture/mmu_output.png}
 
+    \par\vspace{0.12cm}
+    \raggedright
+    \small
+    
+    \begin{itemize}
+        \item \textbf{Cấp phát bộ nhớ:}
+        PID 2 và PID 7 cấp phát 300\,B tại
+        \texttt{0x0}, tiếp theo 100\,B tại
+        \texttt{0x12c}.
+        
+        \item \textbf{Tái sử dụng vùng nhớ:}
+        Sau \texttt{free 0}, \texttt{alloc 100 2}
+        nhận lại địa chỉ ảo \texttt{0x0}.
+        
+        \item \textbf{Kiểm soát truy cập:}
+        Offset 20 hợp lệ, offset 1000 vượt vùng
+        100\,B; log ghi nhận một lần ghi RAM
+        (\texttt{ram\_writes\_total=1}).
+    \end{itemize}
+
+    \vspace{0.08cm}
+    \noindent\makebox[\textwidth][c]{%
+    \begin{beamercolorbox}[sep=4pt,center,rounded=true,shadow=true,wd=0.90\textwidth]{block body}
+        \footnotesize
+        \textbf{Nhận xét:}
+        Kết quả minh chứng khả năng tái sử dụng
+        vùng nhớ và phù hợp với cơ chế kiểm tra
+        giới hạn truy cập.
+    \end{beamercolorbox}}
 \end{frame}
+
 
 % ==============================================================================
 % PHẦN 3: PHÂN TRANG ĐA CẤP 64-BIT (MULTI-LEVEL PAGING)
@@ -735,15 +827,99 @@
     \end{columns}
 \end{frame}
 
+
 % SLIDE 3.4: KIỂM THỬ & DEMO PHẦN 3 (1/2)
 \begin{frame}{3.4 Kiểm thử \& Demo: Multi-level Paging 64-bit (1/2)}
+    \begin{columns}[T, onlytextwidth]
+        \begin{column}{0.49\textwidth}
+            \centering
+            {\small\textbf{Cấu hình hệ thống}}
+            \par\vspace{0.12cm}
+            \includegraphics[
+                viewport=0 0 270 129,
+                clip,
+                width=0.75\linewidth,
+                height=4.2cm,
+                keepaspectratio
+            ]{Picture/paging_config_crop.png}
+        \end{column}
 
+        \begin{column}{0.49\textwidth}
+            \centering
+            {\small\textbf{Chương trình \texttt{m2s}}}
+            \par\vspace{0.12cm}
+            \includegraphics[
+                viewport=0 0 270 217,
+                clip,
+                width=0.75\linewidth,
+                height=4.2cm,
+                keepaspectratio
+            ]{Picture/paging_m2s_crop.png}
+        \end{column}
+    \end{columns}
+
+    \par\vspace{0.25cm}
+    
+    {\centering\small
+        \textbf{Cấu hình đầu vào:}
+        \texttt{os\_2\_singleCPU\_mlq\_paging}
+        (1 CPU, \texttt{time\_slot=2}, RAM 1\,MiB,
+        5 tiến trình).\\[3pt]
+        
+        \textbf{Mục tiêu kiểm thử:}
+        PID 2 và PID 4 cùng chạy \texttt{m2s}
+        để quan sát cấp phát User/Kernel và
+        dung lượng bảng trang.
+    \par}
 \end{frame}
+
 
 % SLIDE 3.4: KIỂM THỬ & DEMO PHẦN 3 (2/2)
 \begin{frame}{3.4 Kiểm thử \& Demo: Multi-level Paging 64-bit (2/2)}
+    \centering
+    \vspace{0.05cm}
+    
+    \includegraphics[
+        width=0.94\textwidth,
+        height=0.45\textheight,
+        keepaspectratio
+    ]{Picture/paging_output.png}
 
+    \par\vspace{0.12cm}
+    \raggedright
+    \small
+    
+    \begin{itemize}
+        \item \textbf{Dung lượng bảng trang:}
+        PID 2 và PID 4 đều sử dụng 20480\,B
+        cho bảng trang User; bảng trang Kernel
+        dùng chung cũng chiếm 20480\,B.
+        
+        \item \textbf{Demand Allocation:}
+        Mỗi bảng có 512 entry, mỗi entry 8\,B;
+        dung lượng 5 bảng là
+        $5\times512\times8=20480$\,B.
+        
+        \item \textbf{Không gian địa chỉ riêng:}
+        Output mẫu đi kèm repo cho thấy địa chỉ
+        \texttt{PGD}, \texttt{P4D}, \texttt{PUD},
+        \texttt{PMD} và \texttt{PT} khác nhau
+        giữa PID 2 và PID 4.
+    \end{itemize}
+
+    \vspace{0.08cm}
+    \noindent\makebox[\textwidth][c]{%
+    \begin{beamercolorbox}[sep=4pt,center,rounded=true,shadow=true,wd=0.90\textwidth]{block body}
+        \footnotesize
+        \textbf{Nhận xét:}
+        Kết quả phù hợp với phân trang 5 cấp,
+        cấp phát bảng trang theo nhu cầu và
+        quản lý bảng trang User riêng cho từng
+        tiến trình.
+    \end{beamercolorbox}}
 \end{frame}
+
+
 
 % ==============================================================================
 % PHẦN 4: CO-PROCESSOR DMA (VERILATOR RTL) & NGẮT PHẦN CỨNG (IRQ)
