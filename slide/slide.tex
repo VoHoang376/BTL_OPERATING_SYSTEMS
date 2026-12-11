@@ -10,6 +10,21 @@
 \usepackage{booktabs}
 \usepackage{caption}
 \usepackage{array}
+\usepackage{colortbl}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta, positioning, shapes.geometric, fit, backgrounds, calc, babel}
+
+% --- CUSTOM DIAGRAM COLORS (HARMONIZED WITH MADRID THEME) ---
+\definecolor{bkprimary}{RGB}{51, 51, 179}
+\definecolor{bkdark}{RGB}{32, 32, 122}
+\definecolor{bklight}{RGB}{236, 238, 252}
+\definecolor{bkamber}{RGB}{176, 102, 12}
+\definecolor{bkamberbg}{RGB}{254, 246, 232}
+\definecolor{bkwarn}{RGB}{180, 48, 42}
+\definecolor{bkwarnbg}{RGB}{253, 241, 240}
+\definecolor{bksafe}{RGB}{24, 122, 74}
+\definecolor{bksafebg}{RGB}{236, 248, 241}
+\definecolor{bkslate}{RGB}{72, 82, 96}
 
 % --- THEME SETTINGS ---
 \usetheme{Madrid}
@@ -65,85 +80,244 @@
         \usebeamerfont{title}\LARGE \textbf{Phần 1: Bộ lập lịch (Scheduler) \& Đồng bộ hóa}
     \end{beamercolorbox}
     \vspace{0.5cm}
-    \large Hàng đợi \texttt{queue\_t}, lập lịch MLQ 140 mức, quét 2 pha và đồng bộ Mutex
+    \large Kiến trúc MLQ 140 mức, cơ chế 2 pha chống Starvation và đồng bộ hóa đa nhân (SMP)
     \vfill
 \end{frame}
 
-% SLIDE 1.1
-\begin{frame}{1.1 Hàng đợi Tiến trình \& Thuật toán MLQ 2 pha}
-    \begin{columns}[T]
-        \begin{column}{0.51\textwidth}
-            \textbf{Hàng đợi \& MLQ:}
+% SLIDE 1.1: KIẾN TRÚC MLQ & VÒNG ĐỜI TIẾN TRÌNH
+\begin{frame}{1.1 Kiến trúc Bộ lập lịch Đa hàng đợi (MLQ) \& Vòng đời Tiến trình}
+    \small
+    \begin{itemize}
+        \item \textbf{Mô hình phân tầng:} Hệ thống tổ chức \textbf{140 hàng đợi} ứng với 140 mức ưu tiên (\texttt{0} cao nhất $\rightarrow$ \texttt{139} thấp nhất), tách biệt tiến trình theo độ khẩn cấp thay vì dồn chung một hàng đợi.
+        \item \textbf{Chiến lược điều phối lai (Hybrid Policy):} Áp dụng \textit{Priority} kết hợp \textit{Round-Robin} theo lát cắt thời gian (\texttt{time\_slot}): tại mỗi mốc điều phối, tầng ưu tiên cao hơn luôn được phục vụ trước; các tiến trình cùng tầng chia sẻ CPU công bằng theo lượt.
+    \end{itemize}
+    \vspace{0.22cm}
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\scriptsize,
+        lcbox/.style={
+            rectangle, rounded corners=5pt, line width=0.9pt,
+            minimum height=1.22cm, align=center, inner sep=4.5pt
+        },
+        arr/.style={->, line width=1pt, color=bkdark}
+    ]
+        \node[lcbox, draw=bkslate, fill=bkslate!10, text width=1.82cm] (new) {
+            \textbf{New / Ready}\\[2pt]
+            \tiny Tiến trình mới\\nạp vào hệ thống
+        };
+
+        \node[lcbox, draw=bkprimary, fill=bklight, text width=2.82cm, right=0.98cm of new] (mlq) {
+            \textbf{\texttt{mlq\_ready\_queue[prio]}}\\[2pt]
+            \tiny 140 tầng ưu tiên (\texttt{0..139})\\Hàng đợi ngang hàng (RR)
+        };
+
+        \node[lcbox, draw=bkdark, fill=bkprimary, text=white, text width=2.42cm, right=1.02cm of mlq] (run) {
+            \textbf{Running (CPU)}\\[2pt]
+            \tiny Thực thi tối đa\\\texttt{time\_slot} nhịp/lượt
+        };
+
+        \node[lcbox, draw=bksafe, fill=bksafebg, text width=1.82cm, right=0.98cm of run] (term) {
+            \textbf{Kết thúc}\\[2pt]
+            \tiny Hoàn tất tác vụ\\\& thu hồi tài nguyên
+        };
+
+        \draw[arr] (new) -- node[above=2pt, font=\tiny\bfseries, color=bkslate] {Phân tầng} (mlq);
+        \draw[arr] (mlq) -- node[above=2pt, font=\tiny\bfseries, color=bkprimary] {Điều phối} (run);
+        \draw[arr, color=bksafe] (run) -- node[above=2pt, font=\tiny\bfseries, color=bksafe] {Hoàn tất} (term);
+
+        \draw[arr, color=bkamber, rounded corners=6pt]
+            (run.south) -- ++(0,-0.68) coordinate (fbR)
+            -- (mlq.south |- fbR) coordinate (fbL)
+            -- (mlq.south);
+        \node[font=\tiny\bfseries, color=bkamber, fill=bkamberbg, draw=bkamber!65, rounded corners=3pt, inner sep=3pt]
+            at ($(fbL)!0.5!(fbR)$) {Hết \texttt{time\_slot} $\rightarrow$ quay lại đuôi hàng đợi};
+    \end{tikzpicture}
+\end{frame}
+
+% SLIDE 1.2: CƠ CHẾ PHÂN BỔ ĐỊNH MỨC & CHỐNG STARVATION (MLQ 2 PHA)
+\begin{frame}{1.2 Cơ chế Phân bổ Định mức \& Chống Starvation (MLQ 2 Pha)}
+    \begin{columns}[T, onlytextwidth]
+        \begin{column}{0.48\textwidth}
+            \small
             \begin{itemize}
-                \item \texttt{struct queue\_t}: mảng tĩnh \texttt{proc[50]} và \texttt{size}; \texttt{enqueue()} $O(1)$, \texttt{dequeue()}/\texttt{purgequeue()} $O(n)$ dồn trái và gán \texttt{NULL}.
-                \item \texttt{dequeue()} so sánh chặt (\texttt{<}) theo \texttt{prio} $\rightarrow$ bảo toàn \textbf{FIFO / Round-Robin} cùng mức ưu tiên.
-                \item \textbf{MLQ 140 mức} (\texttt{0} cao nhất $\rightarrow$ \texttt{139} thấp nhất), định mức mỗi chu kỳ: $\text{slot}[\text{prio}] = \text{MAX\_PRIO} - \text{prio} = 140 - \text{prio}$.
-                \item \texttt{cpu\_routine()} cấp \texttt{time\_slot} nhịp/lượt; hết lượt gọi \texttt{put\_proc()} trả về cuối hàng đợi.
+                \item \textbf{Vấn đề của MLQ thuần túy:} Nếu các tiến trình ưu tiên cao liên tục xuất hiện, nhóm ưu tiên thấp ở đáy bảng sẽ bị chiếm dụng CPU vô thời hạn (\textit{starvation}).
+                \vspace{0.15cm}
+                \item \textbf{Phân bổ định mức (\texttt{slot}):} Mỗi chu kỳ điều phối, mỗi hàng đợi được cấp ngân sách lượt chạy tỷ lệ thuận với độ ưu tiên:
+            \end{itemize}
+            \vspace{0.1cm}
+            \begin{beamercolorbox}[sep=5.5pt, center, rounded=true, wd=\linewidth]{block body}
+                \small \textbf{\texttt{slot[prio] = 140 - prio}} \quad {\scriptsize(\texttt{prio} $= 0..139$)}
+            \end{beamercolorbox}
+            \vspace{0.15cm}
+            \begin{itemize}
+                \item \textbf{Lý do thiết kế:} Vừa giữ băng thông lớn cho tiến trình quan trọng (tầng \texttt{0} có 140 lượt), vừa đảm bảo tầng thấp nhất vẫn có phần tài nguyên tối thiểu (1 lượt/chu kỳ).
             \end{itemize}
         \end{column}
-        \begin{column}{0.46\textwidth}
+        \begin{column}{0.49\textwidth}
             \centering
-            \textbf{\small Luồng chọn tiến trình \texttt{get\_mlq\_proc()}}
-            \par\vspace{0.08cm}
-            \begin{beamercolorbox}[sep=4pt,rounded=true,shadow=true,wd=\linewidth]{block body}
-                \textbf{\footnotesize Pass 1 -- Ưu tiên \& Giới hạn \texttt{slot}} \\
-                \scriptsize Duyệt \texttt{prio = 0..139}: lấy hàng đợi đầu tiên khác rỗng và \texttt{slot[prio] > 0} $\rightarrow$ \texttt{dequeue()}, \texttt{slot[prio]-{}-}.
-            \end{beamercolorbox}\par\vspace{0.03cm}
-            {\scriptsize $\downarrow$ \textit{Nếu \texttt{proc == NULL} và \texttt{has\_pending == 1}}}\par\vspace{0.03cm}
-            \begin{beamercolorbox}[sep=4pt,rounded=true,shadow=true,wd=\linewidth]{block body}
-                \textbf{\footnotesize Pass 2 -- Reset chu kỳ (Chống Starvation)} \\
-                \scriptsize Khôi phục \texttt{slot[prio] = 140 - prio}, quét lại $\rightarrow$ \texttt{dequeue()}, \texttt{slot[prio]--}.
-            \end{beamercolorbox}\par\vspace{0.03cm}
-            {\scriptsize $\downarrow$ \textit{Nếu \texttt{proc != NULL}}}\par\vspace{0.03cm}
-            \begin{beamercolorbox}[sep=4pt,rounded=true,shadow=true,wd=\linewidth]{palette secondary}
-                \centering\footnotesize \textbf{\texttt{enqueue(\&running\_list, proc)}} $\rightarrow$ Trả về CPU
-            \end{beamercolorbox}\par
+            \begin{tikzpicture}[
+                >=Stealth,
+                font=\scriptsize,
+                phase1/.style={
+                    rectangle, rounded corners=5pt, draw=bkprimary, fill=bklight,
+                    line width=0.9pt, text width=5.55cm, align=left, inner sep=5.5pt
+                },
+                phase2/.style={
+                    rectangle, rounded corners=5pt, draw=bkamber, fill=bkamberbg,
+                    line width=0.9pt, text width=5.55cm, align=left, inner sep=5.5pt
+                },
+                dispatch/.style={
+                    rectangle, rounded corners=5pt, draw=bkdark, fill=bkprimary,
+                    text=white, line width=0.9pt, text width=5.55cm, align=center, inner sep=5pt
+                }
+            ]
+                \node[phase1] (p1) {
+                    \textbf{\color{bkdark}Pha 1 --- Phục vụ theo định mức}\\[2pt]
+                    Quét từ mức \texttt{0} xuống \texttt{139}: chọn hàng đợi đầu tiên còn tiến trình và chưa dùng hết ngân sách \texttt{slot}.
+                };
+                \node[above=0.14cm of p1.north, font=\small\bfseries, color=bkdark] {Cơ chế quét 2 pha theo chu kỳ};
+
+                \node[phase2, below=0.68cm of p1] (p2) {
+                    \textbf{\color{bkamber}Pha 2 --- Tái nạp chu kỳ}\\[2pt]
+                    Khi toàn bộ các hàng đợi đang có tiến trình đều cạn \texttt{slot}, tự động khôi phục ngân sách cho cả 140 tầng để mở chu kỳ mới.
+                };
+
+                \node[dispatch, below=0.58cm of p2] (disp) {
+                    \textbf{Khấu trừ định mức \& Cấp phát CPU}
+                };
+
+                \draw[->, line width=0.95pt, color=bkamber]
+                    (p1.south) -- node[right, font=\tiny\itshape, color=bkamber] {Các tầng có tiến trình đều hết \texttt{slot}} (p2.north);
+                \draw[->, line width=0.95pt, color=bkdark]
+                    (p2.south) -- node[right, font=\tiny\itshape, color=bkdark] {Quét lại trên chu kỳ công bằng mới} (disp.north);
+
+                \draw[->, line width=0.95pt, color=bksafe, rounded corners=5pt]
+                    (p1.west) -- ++(-0.42,0) |- (disp.west);
+                \node[font=\tiny\bfseries, color=bksafe, rotate=90, anchor=south]
+                    at ($(p1.west)!0.5!(disp.west) + (-0.44,0)$) {Còn \texttt{slot}};
+            \end{tikzpicture}
         \end{column}
     \end{columns}
 \end{frame}
 
-% SLIDE 1.2
-\begin{frame}{1.2 Đồng bộ hóa Đa luồng với Mutex (\texttt{queue\_lock})}
-    \begin{itemize}
-        \item \textbf{Tài nguyên dùng chung:} $N$ luồng \texttt{cpu\_routine}, luồng \texttt{ld\_routine} và syscall cùng truy cập \texttt{mlq\_ready\_queue[]}, \texttt{slot[]}, \texttt{running\_list} và \texttt{proc->krnl}.
-        \item \textbf{Khóa đơn \texttt{queue\_lock}:} Khởi tạo ở \texttt{init\_scheduler()}, hủy ở \texttt{finish\_scheduler()}; tránh \textit{double-dispatch}, lệch \texttt{size} và ghi đè \texttt{slot[]}.
-        \item \textbf{Triệt tiêu Deadlock:} Không lồng khóa với \texttt{timer.c}/\texttt{libmem.c}; kiểm tra biên trước khi khóa và mọi nhánh thoát đều gọi \texttt{unlock()}.
-    \end{itemize}
-    \vspace{0.12cm}
-    \begin{table}[h]
+% SLIDE 1.3: BÀI TOÁN TRANH CHẤP TÀI NGUYÊN TRONG MÔI TRƯỜNG ĐA NHÂN (SMP)
+\begin{frame}{1.3 Bài toán Tranh chấp Tài nguyên trong Môi trường Đa nhân (SMP)}
+    \vspace{-0.18cm}
     \centering
-    \footnotesize
-    \setlength{\tabcolsep}{5pt}
-    \renewcommand{\arraystretch}{1.15}
-    \begin{tabular}{|>{\raggedright\arraybackslash}p{4.3cm}|p{8.4cm}|}
-    \hline
-    \textbf{Hàm trong \texttt{src/sched.c}} & \textbf{Thao tác nguyên tử bên trong \texttt{queue\_lock}} \\ \hline
-    \texttt{get\_mlq\_proc()} & Quét Pass 1/Pass 2, reset \texttt{slot[]}, \texttt{dequeue()}, giảm \texttt{slot}, thêm \texttt{running\_list}. \\ \hline
-    \texttt{put\_mlq\_proc()}, \texttt{add\_mlq\_proc()} & Cập nhật \texttt{proc->krnl}, \texttt{purgequeue(\&running\_list)} (khi put), \texttt{enqueue()}. \\ \hline
-    \texttt{find\_proc\_by\_pid\_safe()} & Tra cứu PCB theo \texttt{pid} trên \texttt{running\_list} cho \texttt{\_\_sys\_memmap()}. \\ \hline
-    \texttt{remove\_running\_proc()}, \texttt{queue\_empty()} & Gỡ PCB khi tiến trình kết thúc (\texttt{os.c}); kiểm tra trạng thái rỗng nhất quán. \\ \hline
-    \end{tabular}
-    \end{table}
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\scriptsize,
+        actor/.style={
+            rectangle, rounded corners=4pt, draw=bkprimary, fill=bklight,
+            line width=0.85pt, text width=4.2cm, minimum height=0.58cm,
+            align=left, inner xsep=6pt, inner ysep=2.5pt
+        },
+        res/.style={
+            rectangle, rounded corners=4pt, draw=bkwarn!80, fill=white,
+            line width=0.85pt, text width=4.3cm, minimum height=0.58cm,
+            align=left, inner xsep=6pt, inner ysep=2.5pt
+        }
+    ]
+        \node[actor] (cpu) {\textbf{Nhiều luồng CPU} (\texttt{cpu\_routine})\\[-1pt]\tiny Điều phối, thu hồi \& kết thúc tiến trình};
+        \node[actor, below=0.12cm of cpu] (ld) {\textbf{Luồng nạp tiến trình} (\texttt{ld\_routine})\\[-1pt]\tiny Đưa tiến trình mới vào hệ thống};
+        \node[actor, below=0.12cm of ld] (sys) {\textbf{Lời gọi hệ thống} (\texttt{syscall})\\[-1pt]\tiny Tra cứu tiến trình khi truy xuất bộ nhớ};
+
+        \node[above=0.08cm of cpu, font=\scriptsize\bfseries, color=bkdark] {Bối cảnh thực thi song song (SMP)};
+
+        \node[res, right=3.0cm of cpu] (q) {\textbf{\texttt{mlq\_ready\_queue[]}}\\[-1pt]\tiny Hệ thống 140 hàng đợi sẵn sàng};
+        \node[res, right=3.0cm of ld] (sl) {\textbf{\texttt{slot[]}}\\[-1pt]\tiny Bảng định mức lượt chạy theo chu kỳ};
+        \node[res, right=3.0cm of sys] (rl) {\textbf{\texttt{running\_list}}\\[-1pt]\tiny Danh sách tiến trình đang chạy};
+
+        \begin{pgfonlayer}{background}
+            \node[fit=(q)(sl)(rl), draw=bkwarn, dashed, line width=0.95pt,
+                  fill=bkwarnbg, rounded corners=6pt, inner sep=4.5pt] (shared) {};
+        \end{pgfonlayer}
+        \node[above=0.08cm of shared.north, font=\scriptsize\bfseries, color=bkwarn] {Vùng dữ liệu dùng chung nhạy cảm};
+
+        \node[rectangle, rounded corners=4pt, draw=bkwarn, fill=bkwarn, text=white,
+              font=\tiny\bfseries, align=center, inner sep=3.5pt] (race)
+              at ($(ld.east)!0.5!(sl.west)$) {Truy cập\\đồng thời\\(Tranh chấp)};
+
+        \draw[->, line width=0.9pt, color=bkprimary] (cpu.east) -- (race.north west);
+        \draw[->, line width=0.9pt, color=bkprimary] (ld.east) -- (race.west);
+        \draw[->, line width=0.9pt, color=bkprimary] (sys.east) -- (race.south west);
+
+        \draw[->, line width=0.9pt, color=bkwarn] (race.north east) -- (q.west);
+        \draw[->, line width=0.9pt, color=bkwarn] (race.east) -- (sl.west);
+        \draw[->, line width=0.9pt, color=bkwarn] (race.south east) -- (rl.west);
+    \end{tikzpicture}
+
+    \vspace{0.16cm}
+    \begin{tikzpicture}[
+        riskcard/.style={
+            rectangle, rounded corners=5pt, draw=bkwarn!55, fill=bkwarnbg!65,
+            line width=0.8pt, text width=3.95cm, minimum height=1.78cm,
+            align=left, inner sep=5.5pt, anchor=north west
+        }
+    ]
+        \node[anchor=south west, font=\footnotesize\bfseries, color=bkdark, inner sep=0pt]
+            at (0, 0.14) {Ba rủi ro nghiêm trọng nếu thiếu đồng bộ hóa:};
+
+        \node[riskcard] (r1) at (0, 0) {
+            {\footnotesize\textbf{\color{bkwarn}1. Double-Dispatch}}\\[2.5pt]
+            {\scriptsize Hai CPU cùng lấy và thực thi chung một tiến trình tại cùng một thời điểm.}
+        };
+        \node[riskcard, right=0.28cm of r1.north east, anchor=north west] (r2) {
+            {\footnotesize\textbf{\color{bkwarn}2. Sai lệch hàng đợi}}\\[2.5pt]
+            {\scriptsize Cập nhật đồng thời làm mất tiến trình hoặc hỏng kích thước hàng đợi.}
+        };
+        \node[riskcard, right=0.28cm of r2.north east, anchor=north west] (r3) {
+            {\footnotesize\textbf{\color{bkwarn}3. Dữ liệu không nhất quán}}\\[2.5pt]
+            {\scriptsize \texttt{syscall} tra cứu tiến trình đúng lúc CPU khác thu hồi hoặc kết thúc.}
+        };
+    \end{tikzpicture}
 \end{frame}
 
-% SLIDE 1.3: HIỆN THỰC CỐT LÕI — HÀM get_mlq_proc()
-\begin{frame}{1.3 Hiện thực Cốt lõi: Hàm \texttt{get\_mlq\_proc()}}
-    \begin{columns}[c, onlytextwidth]
-        \begin{column}{0.49\textwidth}
-            \centering
-            \includegraphics[width=\linewidth, height=0.72\textheight, keepaspectratio]{Picture/get_mlq_proc_1.png}
-        \end{column}
-        \begin{column}{0.49\textwidth}
-            \centering
-            \includegraphics[width=\linewidth, height=0.72\textheight, keepaspectratio]{Picture/get_mlq_proc_2.png}
-        \end{column}
-    \end{columns}
-    \par\vspace{0.18cm}
-    {\centering\small Hiện thực hàm \texttt{get\_mlq\_proc()} trong \texttt{src/sched.c}\par}
+% SLIDE 1.4: GIẢI PHÁP ĐỒNG BỘ HÓA TẬP TRUNG & PHÒNG NGỪA DEADLOCK
+\begin{frame}{1.4 Giải pháp Đồng bộ hóa Tập trung \& Phòng ngừa Deadlock}
+    \vspace{-0.12cm}
+    \begin{beamercolorbox}[sep=4.5pt, rounded=true, wd=\textwidth]{block body}
+        \small \textbf{\color{bkdark}Chiến lược khóa đơn (\texttt{queue\_lock}):} Sử dụng một Mutex duy nhất bảo vệ toàn bộ thao tác chuyển trạng thái của bộ lập lịch, biến việc chọn, nạp và thu hồi tiến trình thành các giao tác nguyên tử (\textit{atomic}).
+    \end{beamercolorbox}
+    \par\vspace{0.14cm}
+    {\centering
+        \footnotesize
+        \setlength{\tabcolsep}{6pt}
+        \renewcommand{\arraystretch}{1.18}
+        \begin{tabular}{>{\raggedright\arraybackslash\bfseries\color{bkdark}}m{4.0cm} m{8.9cm}}
+            \toprule
+            \rowcolor{bklight}
+            \textbf{Vai trò nghiệp vụ} & \textbf{\color{bkdark}Phạm vi đồng bộ hóa bên trong \texttt{queue\_lock}} \\
+            \midrule
+            Điều phối \& Cấp phát CPU & Đảm bảo chọn tiến trình, khấu trừ \texttt{slot} và ghi nhận vào \texttt{running\_list} diễn ra trọn vẹn. \\
+            \midrule[0.3pt]
+            Nạp mới \& Thu hồi tiến trình & Đồng bộ hóa việc đưa tiến trình vào hàng đợi sẵn sàng và cập nhật ngữ cảnh nhân. \\
+            \midrule[0.3pt]
+            Tra cứu \& Dọn dẹp hệ thống & Bảo vệ tính toàn vẹn của \texttt{running\_list} khi \texttt{syscall} truy vấn hoặc giải phóng tiến trình kết thúc. \\
+            \bottomrule
+        \end{tabular}
+    \par}
+    \vspace{0.14cm}
+    \noindent
+    \begin{tikzpicture}
+        \node[rectangle, rounded corners=5pt, draw=bksafe, fill=bksafebg,
+              line width=0.9pt, text width=12.0cm, align=left, inner sep=4.5pt, font=\footnotesize] {
+            \textbf{\color{bksafe}Nguyên tắc triệt tiêu Deadlock:}
+            \begin{itemize}
+                \setlength{\itemsep}{1pt}
+                \setlength{\topsep}{1.5pt}
+                \setlength{\parskip}{0pt}
+                \item \textbf{Đồ thị khóa phẳng:} Không bao giờ lồng \texttt{queue\_lock} với khóa của bộ định thời (\textit{Timer}) hay phân hệ quản lý bộ nhớ (\textit{Memory/MMU}), triệt tiêu chờ vòng.
+                \item \textbf{Kiểm tra điều kiện biên trước khi chiếm khóa:} Loại sớm tham số không hợp lệ và đảm bảo mọi luồng thoát đều nhả khóa nhất quán.
+            \end{itemize}
+        };
+    \end{tikzpicture}
 \end{frame}
+
 
 % SLIDE 1.3: KIỂM THỬ & DEMO PHẦN 1 (1/3)
-\begin{frame}{1.3 Kiểm thử \& Demo: Scheduler \& Synchronization }
+\begin{frame}{1.5 Kiểm thử \& Demo: Scheduler \& Synchronization }
     \centering
     \vspace{0.15cm}
     \includegraphics[width=0.88\textwidth, height=5.1cm, keepaspectratio]{Picture/sched_sched_1_input.png}
@@ -152,7 +326,7 @@
 \end{frame}
 
 % SLIDE 1.3: KIỂM THỬ & DEMO PHẦN 1 (2/3) — KẾT QUẢ TESTCASE sched_1
-\begin{frame}{1.3 Kiểm thử \& Demo: Scheduler \& Synchronization }
+\begin{frame}{1.5 Kiểm thử \& Demo: Scheduler \& Synchronization }
     \begin{columns}[c, onlytextwidth]
         \begin{column}{0.49\textwidth}
             \centering
@@ -167,7 +341,7 @@
 \end{frame}
 
 % SLIDE 1.3: KIỂM THỬ & DEMO PHẦN 1 (3/3) — KẾT QUẢ TESTCASE sched
-\begin{frame}{1.3 Kiểm thử \& Demo: Scheduler \& Synchronization }
+\begin{frame}{1.5 Kiểm thử \& Demo: Scheduler \& Synchronization }
     \begin{columns}[c, onlytextwidth]
         \begin{column}{0.49\textwidth}
             \centering
@@ -193,71 +367,178 @@
         \usebeamerfont{title}\LARGE \textbf{Phần 2: Memory Layout, MMU \& User / Kernel Spaces}
     \end{beamercolorbox}
     \vspace{0.5cm}
-    \large Bố cục vùng nhớ 64-bit, phân loại VMA, cô lập \texttt{mode\_bit} và Syscall theo PID
+    \large Không gian địa chỉ ảo 64-bit, phân vùng \texttt{vm\_area}, cô lập bộ nhớ và Syscall theo PID
     \vfill
 \end{frame}
 
-% SLIDE 2.1
-\begin{frame}{2.1 Kiến trúc Không gian Địa chỉ 64-bit \& Phân loại VMA}
-    \begin{columns}[T]
+% SLIDE 2.1: TỔ CHỨC KHÔNG GIAN ĐỊA CHỈ 64-BIT & PHÂN VÙNG VM_AREA
+\begin{frame}{2.1 Tổ chức Không gian Địa chỉ 64-bit \& Phân vùng \texttt{vm\_area}}
+    \begin{columns}[T, onlytextwidth]
         \begin{column}{0.52\textwidth}
-            \textbf{Thiết kế bố cục bộ nhớ (\texttt{mm64.c}, \texttt{mm-vm.c}):}
+            \small
             \begin{itemize}
-                \item \textbf{Tách miền User / Kernel (57-bit canonical):} User ở vùng thấp (\texttt{caller->mm}); Kernel từ \texttt{0xffff800000000000} (\texttt{krnl->mm} dùng chung).
-                \item \textbf{User VMA (\textit{macOS-style}):} Chia 3 VMA theo kích thước (mỗi VMA rộng 1 GiB = \texttt{BIT\_ULL(30)}), giảm phân mảnh và thuận tiện quản lý DMA buffer.
-                \item \textbf{Cấp phát User (\texttt{ALLOC}):} \texttt{\_\_alloc()} tìm khoảng trống trong \texttt{vm\_freerg\_list}; thiếu thì gọi \texttt{SYSMEM\_INC\_OP} $\rightarrow$ \texttt{inc\_vma\_limit()}.
-                \item \textbf{Cấp phát Kernel (\texttt{KMALLOC}):} \texttt{vm\_map\_kernel()} cấp các frame vật lý liên tiếp (\texttt{find\_free\_frame\_run}), tận dụng phần trống trang đã map.
+                \item \textbf{Bài toán tổ chức bộ nhớ:} Mỗi tiến trình cần một không gian địa chỉ ảo độc lập để đảm bảo an toàn, trong khi nhân hệ điều hành cần vùng nhớ dùng chung và hạn chế phân mảnh.
+                \vspace{0.12cm}
+                \item \textbf{Tách biệt miền User / Kernel (64-bit):} Không gian người dùng nằm ở miền địa chỉ thấp (riêng biệt từng tiến trình); không gian nhân đặt ở miền địa chỉ cao dùng chung toàn hệ thống.
+                \vspace{0.12cm}
+                \item \textbf{Phân vùng theo kích thước (\texttt{vm\_area}):} Chia vùng User thành 3 phân khu (\textit{Small, Medium, Large}, mỗi khu rộng 1\,GiB) giúp giảm phân mảnh ngoài và tối ưu vùng đệm DMA; vùng Kernel ưu tiên khung vật lý liên tiếp.
             \end{itemize}
         \end{column}
         \begin{column}{0.45\textwidth}
             \centering
-            \textbf{Sơ đồ Virtual Address Space}
-            \vspace{0.15cm}
-            \begin{table}[h]
-            \centering
-            \footnotesize
-            \setlength{\tabcolsep}{4pt}
-            \renewcommand{\arraystretch}{1.28}
-            \begin{tabular}{|p{5.8cm}|}
-            \hline
-            \centering \textbf{KERNEL SPACE} (\texttt{mode\_bit = 0}) \tabularnewline
-            \centering \scriptsize \texttt{0xffff800000000000} -- \texttt{0xffffffffffffffff} \tabularnewline
-            \centering \scriptsize Dùng chung qua \texttt{krnl->mm}, frame liên tiếp \tabularnewline \hline
-            \centering \textit{Vùng Non-canonical / Unmapped} \tabularnewline \hline
-            \centering \textbf{USER -- LARGE VMA} (\texttt{0x80000000}) \tabularnewline
-            \centering \scriptsize Kích thước $> 4096$ bytes \tabularnewline \hline
-            \centering \textbf{USER -- MEDIUM VMA} (\texttt{0x40000000}) \tabularnewline
-            \centering \scriptsize $1024 < \text{Size} \le 4096$ bytes \tabularnewline \hline
-            \centering \textbf{USER -- SMALL VMA} (\texttt{0x00000000}) \tabularnewline
-            \centering \scriptsize $1 \le \text{Size} \le 1024$ bytes \tabularnewline \hline
-            \end{tabular}
-            \end{table}
+            \begin{tikzpicture}[
+                font=\scriptsize,
+                memblk/.style={
+                    rectangle, rounded corners=3.5pt, line width=0.85pt,
+                    text width=4.85cm, align=center, inner sep=4pt
+                }
+            ]
+                \node[memblk, draw=bkdark, fill=bkprimary, text=white] (krnl) {
+                    \textbf{KERNEL SPACE} (\texttt{mode\_bit = 0})\\[1.5pt]
+                    \tiny \texttt{0xffff8000...} -- \texttt{0xffffffff...}\\[-1pt]
+                    \tiny Dùng chung toàn hệ thống, khung liên tiếp
+                };
+                \node[above=0.12cm of krnl.north, font=\footnotesize\bfseries, color=bkdark]
+                    {Bản đồ Không gian Địa chỉ Ảo};
+
+                \node[memblk, draw=bkslate!70, dashed, fill=bkslate!8, text=bkslate,
+                      below=0.14cm of krnl, inner sep=3pt] (gap) {
+                    \tiny\textit{Miền Non-canonical (Không ánh xạ)}
+                };
+
+                \node[memblk, draw=bkprimary!80, fill=bklight, below=0.14cm of gap] (large) {
+                    \textbf{\color{bkdark}USER --- LARGE \texttt{vm\_area}}\\[-1pt]
+                    \tiny Kích thước $> 4096$\,B \quad (\texttt{0x80000000})
+                };
+
+                \node[memblk, draw=bkprimary!65, fill=bklight!65, below=0.1cm of large] (med) {
+                    \textbf{\color{bkdark}USER --- MEDIUM \texttt{vm\_area}}\\[-1pt]
+                    \tiny $1024 < \text{Size} \le 4096$\,B \quad (\texttt{0x40000000})
+                };
+
+                \node[memblk, draw=bksafe!80, fill=bksafebg, below=0.1cm of med] (small) {
+                    \textbf{\color{bksafe}USER --- SMALL \texttt{vm\_area}}\\[-1pt]
+                    \tiny $1 \le \text{Size} \le 1024$\,B \quad (\texttt{0x00000000})
+                };
+
+                % Left bracket for User Space
+                \draw[line width=0.9pt, color=bkprimary]
+                    ($(large.north west)+(-0.18,0)$) -- ++(-0.12,0)
+                    |- ($(small.south west)+(-0.18,0)$);
+                \node[font=\tiny\bfseries, color=bkprimary, rotate=90, anchor=south]
+                    at ($(large.north west)!0.5!(small.south west)+(-0.34,0)$)
+                    {User (\texttt{mode\_bit = 1})};
+            \end{tikzpicture}
         \end{column}
     \end{columns}
 \end{frame}
 
-% SLIDE 2.2
-\begin{frame}{2.2 Kiểm soát Truy cập, Syscall theo PID \& Thu hồi Bộ nhớ}
+% SLIDE 2.2: CẤP PHÁT ĐỘNG, THU HỒI & CÔ LẬP BỘ NHỚ QUA MMU
+\begin{frame}{2.2 Cơ chế Cấp phát Động, Thu hồi \& Cô lập Bộ nhớ qua MMU}
+    \small
     \begin{itemize}
-        \item \textbf{Cô lập quyền truy cập (\texttt{mode\_bit}):} User region mang \texttt{mode\_bit = 1}, Kernel mang \texttt{mode\_bit = 0}. Lệnh \texttt{READ}/\texttt{WRITE} chỉ chấp nhận vùng User (\texttt{get\_user\_address}).
-        \item \textbf{Giao tiếp User $\leftrightarrow$ Kernel:} Thực hiện qua \texttt{COPY\_FROM\_USER} và \texttt{COPY\_TO\_USER}; \texttt{copy\_region\_data()} kiểm tra trọn dải nguồn--đích và trạng thái DMA trước khi chép.
-        \item \textbf{System Call theo PID (\texttt{syscall.c}, \texttt{sys\_mem.c}):} User gọi \texttt{\_syscall(krnl, pid, 17, \&regs)} không truyền con trỏ PCB; \texttt{\_\_sys\_memmap()} tra PCB an toàn qua \texttt{find\_proc\_by\_pid\_safe(pid)}.
-        \item \textbf{Thu hồi \& Đồng bộ (\texttt{libmem.c}):} \texttt{FREE} gom vùng kề về \texttt{vm\_freerg\_list}; \texttt{SYSMEM\_KFREE\_OP} giảm \texttt{kernel\_users} (chỉ trả frame khi $= 0$); luôn khóa theo thứ tự \texttt{mmvm\_lock} $\rightarrow$ \texttt{kmm\_lock}.
+        \item \textbf{Cấp phát động theo vùng trống:} Khi tiến trình yêu cầu bộ nhớ, hệ thống ưu tiên tái sử dụng khoảng trống khả dụng trong \texttt{vm\_area}; chỉ mở rộng giới hạn vùng nhớ và ánh xạ thêm khung trang vật lý qua MMU khi không đủ dung lượng.
+        \item \textbf{Thu hồi \& chống phân mảnh:} Giải phóng vùng User sẽ gom các khoảng trống liền kề để tái cấp phát; với vùng Kernel dùng chung, khung vật lý chỉ được thu hồi khi không còn tiến trình nào tham chiếu.
+        \item \textbf{Cô lập không gian nhớ qua MMU:} Cờ quyền truy cập (\texttt{mode\_bit}) phân tách nghiêm ngặt vùng User và Kernel, ngăn tiến trình đọc/ghi trực tiếp vào vùng nhân hoặc xâm phạm tiến trình khác.
     \end{itemize}
-    \par\vspace{0.15cm}
-    \noindent\makebox[\textwidth][c]{%
-    \begin{beamercolorbox}[sep=5pt,center,rounded=true,shadow=true,wd=0.90\textwidth]{block body}
-        \footnotesize \textbf{Bảng Syscall (\texttt{syscall.tbl}):} \quad \texttt{0-sys\_listsyscall} \quad $|$ \quad \texttt{17-sys\_memmap} (\texttt{INC}, \texttt{IO\_READ/WRITE}, \texttt{KMALLOC/KFREE}, \texttt{COPY}, \texttt{DMA})
-    \end{beamercolorbox}}
+    \vspace{0.18cm}
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\scriptsize,
+        stepbox/.style={
+            rectangle, rounded corners=5pt, line width=0.9pt,
+            minimum height=1.15cm, align=center, inner sep=4.5pt
+        },
+        arr/.style={->, line width=1pt, color=bkdark}
+    ]
+        \node[stepbox, draw=bkslate, fill=bkslate!10, text width=2.0cm] (req) {
+            \textbf{Yêu cầu cấp phát}\\[2pt]
+            \tiny Phân loại theo\\kích thước vùng
+        };
+        \node[stepbox, draw=bkprimary, fill=bklight, text width=2.55cm, right=0.82cm of req] (free) {
+            \textbf{Tìm vùng trống}\\[2pt]
+            \tiny Tra danh sách khoảng\\trống trong \texttt{vm\_area}
+        };
+        \node[stepbox, draw=bkamber, fill=bkamberbg, text width=2.65cm, right=0.92cm of free] (expand) {
+            \textbf{Mở rộng \& Ánh xạ}\\[2pt]
+            \tiny Nới giới hạn \texttt{vm\_area}\\\& cấp khung qua MMU
+        };
+        \node[stepbox, draw=bkdark, fill=bkprimary, text=white, text width=2.1cm, right=0.82cm of expand] (done) {
+            \textbf{Vùng nhớ cô lập}\\[2pt]
+            \tiny Gắn \texttt{mode\_bit}\\trả cho tiến trình
+        };
+
+        \draw[arr] (req) -- node[above=2pt, font=\tiny\bfseries, color=bkslate] {Chọn khu} (free);
+        \draw[arr, color=bkamber] (free) -- node[above=2pt, font=\tiny\bfseries, color=bkamber] {Không đủ} (expand);
+        \draw[arr] (expand) -- node[above=2pt, font=\tiny\bfseries, color=bkdark] {Cập nhật} (done);
+
+        % Fast path: sufficient free space
+        \draw[arr, color=bksafe, rounded corners=6pt]
+            (free.south) -- ++(0,-0.58) coordinate (fpL)
+            -- (done.south |- fpL) coordinate (fpR)
+            -- (done.south);
+        \node[font=\tiny\bfseries, color=bksafe, fill=bksafebg, draw=bksafe!65, rounded corners=3pt, inner sep=2.8pt]
+            at ($(fpL)!0.42!(fpR)$) {Đủ khoảng trống $\rightarrow$ Tái sử dụng ngay (không cần mở rộng)};
+    \end{tikzpicture}
 \end{frame}
 
-% SLIDE 2.3: KIỂM THỬ & DEMO PHẦN 2 (1/2)
-\begin{frame}{2.3 Kiểm thử \& Demo: MMU, User/Kernel \& Syscall (1/2)}
+% SLIDE 2.3: GIAO TIẾP USER <-> KERNEL & SYSTEM CALL THEO PID
+\begin{frame}{2.3 Giao tiếp User $\leftrightarrow$ Kernel \& Cơ chế System Call theo PID}
+    \small
+    \begin{itemize}
+        \item \textbf{Bài toán bảo vệ ngữ cảnh nhân:} Tiến trình người dùng không được giữ trực tiếp con trỏ cấu trúc điều khiển bên trong nhân (PCB) hay tự ý sao chép dữ liệu vượt ranh giới đặc quyền.
+        \item \textbf{System Call định danh theo PID:} Khi cần mở rộng vùng nhớ, cấp phát nhân, sao chép dữ liệu hay khởi tạo DMA, tiến trình chỉ gửi \texttt{PID} cùng thanh ghi tham số; nhân tự tra cứu ngữ cảnh hợp lệ trong vùng đồng bộ.
+        \item \textbf{Trao đổi dữ liệu an toàn \& phòng Deadlock:} Mọi thao tác sao chép User $\leftrightarrow$ Kernel đều xác thực toàn bộ dải nguồn--đích, kiểm tra trạng thái DMA và luôn chiếm khóa theo thứ tự cố định (User $\rightarrow$ Kernel).
+    \end{itemize}
+    \vspace{0.2cm}
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\scriptsize,
+        zone/.style={
+            rectangle, rounded corners=5pt, line width=0.9pt,
+            minimum height=1.6cm, align=center, inner sep=5.5pt
+        }
+    ]
+        \node[zone, draw=bkprimary, fill=bklight, text width=3.02cm] (usr) {
+            \textbf{\color{bkdark}Không gian User}\\[-1pt]
+            {\tiny (\texttt{mode\_bit = 1})}\\[3pt]
+            \tiny Không nắm con trỏ PCB;\\chỉ gọi dịch vụ kèm \texttt{PID}
+        };
+
+        \node[zone, draw=bkamber, dashed, fill=bkamberbg, text width=3.55cm, right=1.28cm of usr] (gate) {
+            \textbf{\color{bkamber}Biên bảo vệ \& Xác thực}\\[3pt]
+            \tiny Tra cứu PCB an toàn theo \texttt{PID}\\
+            Kiểm tra dải địa chỉ \& quyền truy cập\\
+            Xác minh vùng nhớ không bận DMA
+        };
+
+        \node[zone, draw=bkdark, fill=bkprimary, text=white, text width=3.02cm, right=1.28cm of gate] (ker) {
+            \textbf{Không gian Kernel}\\[-1pt]
+            {\tiny (\texttt{mode\_bit = 0})}\\[3pt]
+            \tiny Thực thi dịch vụ bộ nhớ,\\sao chép dữ liệu \& DMA
+        };
+
+        \draw[->, line width=1pt, color=bkprimary]
+            ([yshift=6pt]usr.east) -- node[above=1pt, font=\tiny\bfseries, color=bkprimary] {Syscall (\texttt{PID})} ([yshift=6pt]gate.west);
+        \draw[->, line width=1pt, color=bkdark]
+            ([yshift=6pt]gate.east) -- node[above=1pt, font=\tiny\bfseries, color=bkdark] {Hợp lệ} ([yshift=6pt]ker.west);
+
+        \draw[->, line width=0.95pt, color=bksafe]
+            ([yshift=-7pt]ker.west) -- node[below=1pt, font=\tiny\bfseries, color=bksafe] {Kết quả} ([yshift=-7pt]gate.east);
+        \draw[->, line width=0.95pt, color=bksafe]
+            ([yshift=-7pt]gate.west) -- node[below=1pt, font=\tiny\bfseries, color=bksafe] {Trả trạng thái} ([yshift=-7pt]usr.east);
+    \end{tikzpicture}
+\end{frame}
+
+% SLIDE 2.4: KIỂM THỬ & DEMO PHẦN 2 (1/2)
+\begin{frame}{2.4 Kiểm thử \& Demo: MMU, User/Kernel \& Syscall (1/2)}
 
 \end{frame}
 
-% SLIDE 2.3: KIỂM THỬ & DEMO PHẦN 2 (2/2)
-\begin{frame}{2.3 Kiểm thử \& Demo: MMU, User/Kernel \& Syscall (2/2)}
+% SLIDE 2.4: KIỂM THỬ & DEMO PHẦN 2 (2/2)
+\begin{frame}{2.4 Kiểm thử \& Demo: MMU, User/Kernel \& Syscall (2/2)}
 
 \end{frame}
 
@@ -273,80 +554,194 @@
         \usebeamerfont{title}\LARGE \textbf{Phần 3: Phân trang Đa cấp 64-bit (Multi-level Paging)}
     \end{beamercolorbox}
     \vspace{0.5cm}
-    \large Phân trang 5 cấp 57-bit, Demand Allocation, quản lý PTE và vật lý \texttt{MEMPHY}
+    \large Phân trang 5 cấp 64-bit, Demand Allocation, dịch địa chỉ và quản lý bộ nhớ vật lý
     \vfill
 \end{frame}
 
-% SLIDE 3.1
-\begin{frame}{3.1 Phân tách Địa chỉ 5 cấp \& Demand Allocation}
-    \begin{table}[h]
+% SLIDE 3.1: PHÂN TRANG 5 CẤP 64-BIT & DEMAND ALLOCATION
+\begin{frame}{3.1 Tổ chức Phân trang 5 cấp 64-bit \& Chiến lược Demand Allocation}
     \centering
+    \begin{tikzpicture}[
+        font=\scriptsize,
+        seg/.style={
+            rectangle, draw=bkdark, line width=0.8pt,
+            minimum height=0.82cm, align=center, inner sep=2pt
+        }
+    ]
+        \node[seg, fill=bkprimary, text=white, minimum width=1.85cm] (pgd) {\textbf{PGD}\\[-1pt]\tiny bit 56--48 (9b)};
+        \node[seg, fill=bkprimary!82, text=white, minimum width=1.85cm, right=0pt of pgd] (p4d) {\textbf{P4D}\\[-1pt]\tiny bit 47--39 (9b)};
+        \node[seg, fill=bkprimary!65, text=white, minimum width=1.85cm, right=0pt of p4d] (pud) {\textbf{PUD}\\[-1pt]\tiny bit 38--30 (9b)};
+        \node[seg, fill=bklight, text=bkdark, minimum width=1.85cm, right=0pt of pud] (pmd) {\textbf{PMD}\\[-1pt]\tiny bit 29--21 (9b)};
+        \node[seg, fill=bklight!65, text=bkdark, minimum width=1.85cm, right=0pt of pmd] (pt) {\textbf{PT}\\[-1pt]\tiny bit 20--12 (9b)};
+        \node[seg, fill=bksafebg, draw=bksafe, text=bksafe, minimum width=2.45cm, right=0pt of pt] (off) {\textbf{OFFSET}\\[-1pt]\tiny bit 11--0 (12b \,|\, 4\,KB)};
+
+        % Top brackets
+        \draw[line width=0.8pt, color=bkdark]
+            ($(pgd.north west)+(0.04,0.12)$) -- ++(0,0.1) -| ($(pt.north east)+(-0.04,0.12)$);
+        \node[above=0.25cm of pud.north, font=\tiny\bfseries, color=bkdark]
+            {45 bit chỉ số bảng trang 5 cấp (mỗi tầng 9 bit = 512 mục)};
+
+        \draw[line width=0.8pt, color=bksafe]
+            ($(off.north west)+(0.04,0.12)$) -- ++(0,0.1) -| ($(off.north east)+(-0.04,0.12)$);
+        \node[above=0.25cm of off.north, font=\tiny\bfseries, color=bksafe]
+            {Độ lệch trong trang};
+    \end{tikzpicture}
+
+    \vspace{0.25cm}
+    \raggedright
     \small
-    \setlength{\tabcolsep}{6pt}
-    \renewcommand{\arraystretch}{1.18}
-    \begin{tabular}{|l|c|c|c|c|c|c|}
-    \hline
-    \textbf{Trường địa chỉ} & \textbf{PGD} & \textbf{P4D} & \textbf{PUD} & \textbf{PMD} & \textbf{PT} & \textbf{OFFSET} \\ \hline
-    \textbf{Vị trí bit} & 56--48 & 47--39 & 38--30 & 29--21 & 20--12 & 11--0 \\ \hline
-    \textbf{Độ rộng} & 9 bit & 9 bit & 9 bit & 9 bit & 9 bit & 12 bit (4\,KB) \\ \hline
-    \end{tabular}
-    \end{table}
-    \vspace{0.1cm}
     \begin{itemize}
-        \item \textbf{Phân trang 5 cấp (\texttt{mm64.h}, \texttt{mm64.c}):} Mỗi bảng chứa $2^9 = 512$ entries (\texttt{PAGING64\_TABLE\_ENTRIES}); kích thước trang $2^{12} = 4096$ bytes.
-        \item \textbf{Xác thực Canonical 57-bit:} \texttt{get\_pd\_from\_address()} kiểm tra phần bit cao hợp lệ trước khi dịch bit tách 5 chỉ số \texttt{PGD} $\rightarrow$ \texttt{PT}.
-        \item \textbf{Demand Allocation (\texttt{get\_pte\_ptr}):} Duyệt từng cấp và chỉ \texttt{calloc()} bảng con khi ghi ánh xạ (\texttt{create = true}), tránh cấp phát dư toàn cây.
-        \item \textbf{Thống kê MMU (\texttt{print\_mmu\_stats}):} Theo dõi dung lượng bảng trang (\texttt{mmu\_page\_table\_bytes}), số lần đọc entry (\texttt{pte\_lookup\_reads}) và I/O RAM.
+        \item \textbf{Bài toán của không gian 64-bit:} Với không gian địa chỉ ảo 57-bit và kích thước trang 4\,KB, bảng trang phẳng một cấp đòi hỏi dung lượng lưu trữ khổng lồ không thể cấp phát sẵn cho từng tiến trình.
+        \vspace{0.08cm}
+        \item \textbf{Mô hình cây bảng trang 5 cấp:} Tách địa chỉ thành 5 tầng chỉ mục (\texttt{PGD} $\rightarrow$ \texttt{PT}, mỗi bảng 512 mục) kết hợp xác thực định dạng \textit{canonical} 57-bit trước khi tra cứu.
+        \vspace{0.08cm}
+        \item \textbf{Cấp phát nhánh theo nhu cầu (Demand Allocation):} Các bảng trang con chỉ được tạo mới khi tiến trình thực sự ánh xạ vào vùng địa chỉ tương ứng, tránh lãng phí bộ nhớ cho những vùng chưa sử dụng.
     \end{itemize}
 \end{frame}
 
-% SLIDE 3.2
-\begin{frame}{3.2 Quản lý PTE, Ánh xạ \texttt{MEMPHY} \& Khung Swapping}
-    \begin{columns}[T]
-        \begin{column}{0.53\textwidth}
+% SLIDE 3.2: LUỒNG DỊCH ĐỊA CHỈ ẢO -> VẬT LÝ & CẤU TRÚC PTE
+\begin{frame}{3.2 Luồng Dịch Địa chỉ Ảo $\rightarrow$ Vật lý \& Cấu trúc Bảng trang}
+    \vspace{-0.1cm}
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\scriptsize,
+        tbox/.style={
+            rectangle, rounded corners=4pt, line width=0.85pt,
+            align=center, inner sep=4pt
+        },
+        lvl/.style={
+            rectangle, rounded corners=2.5pt, draw=bkprimary, fill=white,
+            line width=0.75pt, minimum width=0.78cm, minimum height=0.58cm,
+            font=\tiny\bfseries, text=bkdark, inner sep=1.5pt
+        }
+    ]
+        % 1. Virtual address
+        \node[tbox, draw=bkslate, fill=bkslate!10, text width=2.05cm, minimum height=1.22cm] (va) {
+            \textbf{Địa chỉ ảo}\\[-1pt]
+            \tiny (57-bit Canonical)\\[2pt]
+            \tiny \texttt{[PGD..PT]} $|$ \texttt{Offset}
+        };
+
+        % 2. 5-level Page Walk container
+        \node[lvl, right=0.82cm of va] (l1) {PGD};
+        \node[lvl, right=0.16cm of l1] (l2) {P4D};
+        \node[lvl, right=0.16cm of l2] (l3) {PUD};
+        \node[lvl, right=0.16cm of l3] (l4) {PMD};
+        \node[lvl, right=0.16cm of l4] (l5) {PT};
+        \draw[->, line width=0.65pt, color=bkprimary] (l1) -- (l2);
+        \draw[->, line width=0.65pt, color=bkprimary] (l2) -- (l3);
+        \draw[->, line width=0.65pt, color=bkprimary] (l3) -- (l4);
+        \draw[->, line width=0.65pt, color=bkprimary] (l4) -- (l5);
+
+        \begin{pgfonlayer}{background}
+            \node[fit=(l1)(l5), draw=bkprimary, fill=bklight, rounded corners=5pt,
+                  line width=0.9pt, inner xsep=5pt, inner ysep=10pt] (walk) {};
+        \end{pgfonlayer}
+        \node[above=0.06cm of walk.north, font=\tiny\bfseries, color=bkdark] {Duyệt cây bảng trang 5 cấp (MMU)};
+
+        % 3. PTE
+        \node[tbox, draw=bkamber, fill=bkamberbg, text width=2.05cm, minimum height=1.22cm, right=0.65cm of walk] (pte) {
+            \textbf{\color{bkamber}Mục PTE}\\[2pt]
+            \tiny Cờ \texttt{Present / Dirty}\\
+            \tiny \texttt{Swapped} + \textbf{FPN}
+        };
+
+        % 4. Physical Address
+        \node[tbox, draw=bkdark, fill=bkprimary, text=white, text width=2.15cm, minimum height=1.22cm, right=0.68cm of pte] (pa) {
+            \textbf{Địa chỉ vật lý}\\[2pt]
+            \tiny $\text{FPN} \times 4\text{\,KB} + \text{Offset}$\\
+            \tiny (Truy xuất RAM)
+        };
+
+        \draw[->, line width=1pt, color=bkdark] (va.east) -- node[above=1pt, font=\tiny\bfseries, color=bkdark] {45 bit} (walk.west);
+        \draw[->, line width=1pt, color=bkamber] (walk.east) -- (pte.west);
+        \draw[->, line width=1pt, color=bkdark] (pte.east) -- node[above=1pt, font=\tiny\bfseries, color=bkdark] {FPN} (pa.west);
+
+        % Offset bypass line
+        \draw[->, line width=0.95pt, color=bksafe, rounded corners=5pt]
+            (va.south) -- ++(0,-0.52) coordinate (offL)
+            -- (pa.south |- offL) coordinate (offR)
+            -- (pa.south);
+        \node[font=\tiny\bfseries, color=bksafe, fill=bksafebg, draw=bksafe!65, rounded corners=3pt, inner sep=2.5pt]
+            at ($(offL)!0.46!(offR)$) {12 bit \texttt{Offset} (giữ nguyên độ lệch trong trang 4\,KB)};
+    \end{tikzpicture}
+
+    \vspace{0.22cm}
+    \raggedright
+    \small
+    \begin{itemize}
+        \item \textbf{Tách biệt miền ảo và vật lý:} Các trang ảo liên tiếp của tiến trình có thể ánh xạ linh hoạt tới những khung trang vật lý rời rạc trên RAM mà tiến trình không cần biết bố cục thật.
+        \vspace{0.08cm}
+        \item \textbf{Kiểm soát trạng thái qua PTE:} Các cờ trạng thái (\texttt{Present}, \texttt{Swapped}, \texttt{Dirty}) giúp MMU nhận diện trang đang nằm trên RAM, đã đẩy ra bộ nhớ phụ hay có thay đổi dữ liệu.
+    \end{itemize}
+\end{frame}
+
+% SLIDE 3.3: QUẢN LÝ BỘ NHỚ VẬT LÝ, ÁNH XẠ AN TOÀN & KHUNG SWAPPING
+\begin{frame}{3.3 Quản lý Bộ nhớ Vật lý, Ánh xạ An toàn \& Khung Swapping}
+    \begin{columns}[T, onlytextwidth]
+        \begin{column}{0.51\textwidth}
             \small
-            \textbf{Ánh xạ trang \& Bộ nhớ vật lý (\texttt{mm64.c}, \texttt{mm-memphy.c}):}
             \begin{itemize}
-                \item \textbf{PTE 32-bit hiệu dụng:} Cờ \texttt{Present} (b31), \texttt{Swapped} (b30), \texttt{Dirty} (b28), \texttt{FPN} (b12..0, tối đa 8192 frame); $\text{PhysAddr} = \text{FPN} \times 4096 + \text{Offset}$.
-                \item \textbf{Ánh xạ an toàn (\texttt{vm\_map\_ram}):} \texttt{alloc\_pages\_range()} rút frame từ \texttt{free\_fp\_list} $\rightarrow$ \texttt{vmap\_page\_range()} gọi \texttt{pte\_set\_fpn()}, rollback sạch nếu lỗi.
-                \item \textbf{Quản lý \texttt{MEMPHY}:} \texttt{init\_memphy()} định dạng \texttt{free\_fp\_list}; \texttt{MEMPHY\_read/write()} kiểm tra biên và đếm \texttt{data\_reads}/\texttt{data\_writes}.
-                \item \textbf{Khung Swapping FIFO:} Thiết kế sẵn \texttt{find\_victim\_page()}, \texttt{pte\_set\_swap()}, \texttt{\_\_swap\_cp\_page()} phục vụ thay thế trang khi cạn RAM.
+                \item \textbf{Quản lý khung vật lý (\texttt{MEMPHY}):} Bộ nhớ vật lý được chia thành các khung trang cố định 4\,KB; hệ thống theo dõi tập trung danh sách khung trống/đã cấp phát và kiểm tra biên truy cập.
+                \vspace{0.12cm}
+                \item \textbf{Ánh xạ an toàn có hoàn tác (\textit{Rollback}):} Tiến trình chỉ nhận vùng nhớ khi cấp đủ khung vật lý và cập nhật xong bảng trang; nếu thất bại giữa chừng, mọi khung tạm được hoàn trả sạch sẽ.
+                \vspace{0.12cm}
+                \item \textbf{Kiến trúc mở rộng Swapping (FIFO):} Thiết kế sẵn cơ chế chọn trang nạn nhân và hoán đổi dữ liệu giữa RAM chính và vùng \texttt{SWAP} khi cạn khung trang vật lý.
             \end{itemize}
         \end{column}
-        \begin{column}{0.44\textwidth}
+        \begin{column}{0.46\textwidth}
             \centering
-            \vspace{-0.15cm}
-            \textbf{\small Chu trình Cấp phát \& Ánh xạ}
-            \par\vspace{0.05cm}
-            \begin{beamercolorbox}[sep=3pt,rounded=true,shadow=true,wd=\linewidth]{block body}
-                \centering\footnotesize \textbf{1. \texttt{inc\_vma\_limit()}} \\
-                \scriptsize Kiểm tra không chồng lấn (\texttt{validate\_overlap\_vm\_area})
-            \end{beamercolorbox}\par\vspace{0.01cm}
-            {\scriptsize $\downarrow$}\par\vspace{0.01cm}
-            \begin{beamercolorbox}[sep=3pt,rounded=true,shadow=true,wd=\linewidth]{block body}
-                \centering\footnotesize \textbf{2. \texttt{alloc\_pages\_range()}} \\
-                \scriptsize Rút đủ frame trống từ \texttt{mram->free\_fp\_list}
-            \end{beamercolorbox}\par\vspace{0.01cm}
-            {\scriptsize $\downarrow$}\par\vspace{0.01cm}
-            \begin{beamercolorbox}[sep=3pt,rounded=true,shadow=true,wd=\linewidth]{block body}
-                \centering\footnotesize \textbf{3. \texttt{vmap\_page\_range()} + \texttt{pte\_set\_fpn()}} \\
-                \scriptsize Cấp nhánh bảng trang theo nhu cầu \& ghi FPN
-            \end{beamercolorbox}\par\vspace{0.01cm}
-            {\scriptsize $\downarrow$}\par\vspace{0.01cm}
-            \begin{beamercolorbox}[sep=3pt,rounded=true,shadow=true,wd=\linewidth]{palette secondary}
-                \centering\footnotesize \textbf{4. \texttt{MEMPHY\_read/write()}} (RAM vật lý)
-            \end{beamercolorbox}\par
+            \begin{tikzpicture}[
+                >=Stealth,
+                font=\scriptsize,
+                mstep/.style={
+                    rectangle, rounded corners=4.5pt, draw=bkprimary, fill=bklight,
+                    line width=0.85pt, text width=5.15cm, align=left, inner sep=4.5pt
+                }
+            ]
+                \node[mstep] (s1) {
+                    \textbf{\color{bkdark}1. Kiểm tra ranh giới vùng nhớ}\\[-1pt]
+                    \tiny Xác thực không chồng lấn với các \texttt{vm\_area} hiện có
+                };
+                \node[above=0.1cm of s1.north, font=\footnotesize\bfseries, color=bkdark]
+                    {Chu trình Cấp phát \& Ánh xạ Trang};
+
+                \node[mstep, below=0.36cm of s1] (s2) {
+                    \textbf{\color{bkdark}2. Cấp phát khung trang vật lý}\\[-1pt]
+                    \tiny Rút đủ khung trống từ kho quản lý \texttt{MEMPHY}
+                };
+
+                \node[mstep, below=0.36cm of s2] (s3) {
+                    \textbf{\color{bkdark}3. Cập nhật cây bảng trang 5 cấp}\\[-1pt]
+                    \tiny Tạo nhánh theo nhu cầu \& ghi chỉ số khung vào \texttt{PTE}
+                };
+
+                \node[mstep, draw=bkdark, fill=bkprimary, text=white, align=center, below=0.36cm of s3] (s4) {
+                    \textbf{4. Sẵn sàng truy xuất trên RAM vật lý}
+                };
+
+                \draw[->, line width=0.9pt, color=bkdark] (s1) -- (s2);
+                \draw[->, line width=0.9pt, color=bkdark] (s2) -- (s3);
+                \draw[->, line width=0.9pt, color=bkdark] (s3) -- (s4);
+
+                % Rollback path on the left
+                \draw[->, dashed, line width=0.9pt, color=bkwarn, rounded corners=4pt]
+                    (s3.west) -- ++(-0.36,0) |- (s2.west);
+                \node[font=\tiny\bfseries, color=bkwarn, rotate=90, anchor=south]
+                    at ($(s3.west)!0.5!(s2.west)+(-0.38,0)$) {Rollback};
+            \end{tikzpicture}
         \end{column}
     \end{columns}
 \end{frame}
 
-% SLIDE 3.3: KIỂM THỬ & DEMO PHẦN 3 (1/2)
-\begin{frame}{3.3 Kiểm thử \& Demo: Multi-level Paging 64-bit (1/2)}
+% SLIDE 3.4: KIỂM THỬ & DEMO PHẦN 3 (1/2)
+\begin{frame}{3.4 Kiểm thử \& Demo: Multi-level Paging 64-bit (1/2)}
 
 \end{frame}
 
-% SLIDE 3.3: KIỂM THỬ & DEMO PHẦN 3 (2/2)
-\begin{frame}{3.3 Kiểm thử \& Demo: Multi-level Paging 64-bit (2/2)}
+% SLIDE 3.4: KIỂM THỬ & DEMO PHẦN 3 (2/2)
+\begin{frame}{3.4 Kiểm thử \& Demo: Multi-level Paging 64-bit (2/2)}
 
 \end{frame}
 
@@ -362,52 +757,174 @@
         \usebeamerfont{title}\LARGE \textbf{Phần 4: Co-processor DMA (Verilator) \& Ngắt IRQ}
     \end{beamercolorbox}
     \vspace{0.5cm}
-    \large Tách phân đoạn theo trang 4\,KB, cầu nối DPI-C, ngắt \texttt{SIGRTMIN} và tích hợp \texttt{-EAGAIN}
+    \large Truyền tải DMA bất đồng bộ, ngắt định hướng \texttt{SIGRTMIN} và phối hợp \texttt{-EAGAIN}
     \vfill
 \end{frame}
 
-% SLIDE 4.1
-\begin{frame}{4.1 Kiến trúc Co-processor DMA \& Cầu nối RTL Verilator}
-    \begin{beamercolorbox}[sep=6pt,center,rounded=true,shadow=true]{block body}
-        \scriptsize \textbf{\texttt{cpu.c}} (\texttt{dma\_memcpy}) $\rightarrow$ \textbf{\texttt{libmem.c}} (dịch \& cắt 4\,KB) $\rightarrow$ \textbf{\texttt{sysbus.c}} (\texttt{dma\_submit}) $\rightarrow$ \textbf{Worker} $\rightarrow$ \textbf{\texttt{Vdma\_top}} $\leftrightarrow$ \textbf{DPI-C / RAM}
-    \end{beamercolorbox}
-    \vspace{0.2cm}
+% SLIDE 4.1: KIẾN TRÚC TRUYỀN TẢI DMA BẤT ĐỒNG BỘ & TÁCH PHÂN ĐOẠN TRANG
+\begin{frame}{4.1 Kiến trúc Truyền tải DMA Bất đồng bộ \& Tách Biên Trang}
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\scriptsize,
+        dnode/.style={
+            rectangle, rounded corners=4.5pt, line width=0.85pt,
+            minimum height=1.05cm, align=center, inner sep=4pt
+        }
+    ]
+        \node[dnode, draw=bkdark, fill=bkprimary, text=white, text width=1.85cm] (cpu) {
+            \textbf{CPU}\\[-1pt]
+            \tiny Khởi tạo yêu cầu\\\& giải phóng ngay
+        };
+        \node[dnode, draw=bkprimary, fill=bklight, text width=2.2cm, right=0.52cm of cpu] (mmu) {
+            \textbf{\color{bkdark}Chuẩn bị địa chỉ}\\[-1pt]
+            \tiny Dịch ảo $\rightarrow$ vật lý\\\& tách biên 4\,KB
+        };
+        \node[dnode, draw=bkamber, fill=bkamberbg, text width=2.0cm, right=0.52cm of mmu] (q) {
+            \textbf{\color{bkamber}Hàng đợi DMA}\\[-1pt]
+            \tiny Bộ đệm FIFO\\đồng bộ đa nhân
+        };
+        \node[dnode, draw=bkprimary, fill=bklight, text width=2.05cm, right=0.52cm of q] (wrk) {
+            \textbf{\color{bkdark}Luồng DMA nền}\\[-1pt]
+            \tiny Thực thi độc lập\\(Non-blocking)
+        };
+        \node[dnode, draw=bksafe, fill=bksafebg, text width=2.25cm, right=0.52cm of wrk] (rtl) {
+            \textbf{\color{bksafe}Mạch RTL \& RAM}\\[-1pt]
+            \tiny Verilator DMA truyền\\trực tiếp bộ nhớ chính
+        };
+
+        \draw[->, line width=0.95pt, color=bkdark] (cpu) -- (mmu);
+        \draw[->, line width=0.95pt, color=bkdark] (mmu) -- (q);
+        \draw[->, line width=0.95pt, color=bkamber] (q) -- (wrk);
+        \draw[<->, line width=0.95pt, color=bksafe] (wrk) -- (rtl);
+    \end{tikzpicture}
+
+    \vspace{0.24cm}
+    \raggedright
+    \small
     \begin{itemize}
-        \item \textbf{Bất đồng bộ (Non-blocking):} Luồng \texttt{co\_processor} (\texttt{dma\_worker\_loop}) chạy độc lập; \texttt{dma\_submit()} đẩy \texttt{dma\_req} vào hàng đợi FIFO (\texttt{g\_q\_lock}/\texttt{g\_q\_cond}) và giải phóng CPU chạy lệnh khác ngay.
-        \item \textbf{Dịch địa chỉ \& Cắt biên trang (\texttt{submit\_dma\_copy}):} Chip RTL không có MMU nên \texttt{libmem.c} dịch \texttt{vaddr} $\rightarrow$ \texttt{paddr}, tự tách dữ liệu vượt biên 4096\,B thành mảng \texttt{dma\_segment[]}.
-        \item \textbf{Cầu nối Verilator \& DPI-C (\texttt{dpi\_rtl.cpp}, \texttt{sysbus.c}):} Nạp descriptor vào \texttt{Vdma\_top}, kích xung nhịp FSM và đọc/ghi trực tiếp OS RAM qua \texttt{dpi\_bank\_read32/write32\_legacy}.
-        \item \textbf{An toàn bus:} \texttt{dma\_bus\_begin()}/\texttt{dma\_bus\_end()} kiểm tra biên, hỗ trợ beat lẻ $< 4$\,B và đồng bộ tín hiệu hoàn tất qua \texttt{dma\_done\_callback()}.
+        \item \textbf{Bài toán nghẽn CPU khi truyền dữ liệu:} Với cơ chế tuần tự (\textit{Programmed I/O}), CPU bị chiếm dụng suốt quá trình sao chép; việc tách sang bộ điều khiển DMA giúp giải phóng CPU cho các lệnh tính toán song song.
+        \vspace{0.06cm}
+        \item \textbf{Xử lý bất đồng bộ qua hàng đợi:} Yêu cầu truyền tải được xếp vào hàng đợi FIFO có đồng bộ để luồng xử lý nền độc lập phục vụ, hỗ trợ mở rộng an toàn trên môi trường đa nhân.
+        \vspace{0.06cm}
+        \item \textbf{Dịch địa chỉ \& Cắt phân đoạn 4\,KB:} Do mạch DMA RTL thao tác trực tiếp trên địa chỉ vật lý (không có MMU), tầng quản lý bộ nhớ dịch sẵn địa chỉ và tự động cắt khối dữ liệu vượt biên trang thành chuỗi phân đoạn liên tiếp.
     \end{itemize}
 \end{frame}
 
-% SLIDE 4.2
-\begin{frame}{4.2 Ngắt phần cứng (\texttt{SIGRTMIN}) \& Tích hợp Scheduler / Memory}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{\small Cơ chế Ngắt phần cứng (\texttt{sysbus.c})}
-                \small
-                \begin{itemize}
-                    \item \textbf{Phát ngắt định hướng (\texttt{dma\_raise\_irq}):} Ghi \texttt{irq\_pid}/\texttt{irq\_cpu} atomic, gửi \texttt{SIGRTMIN} qua \texttt{pthread\_sigqueue()} về đúng CPU khởi tạo.
-                    \item \textbf{ISR an toàn (\texttt{dma\_irq\_handler}):} Chuẩn \textit{async-signal-safe} (không \texttt{printf}/mutex), ghi lỗi vào \texttt{dma\_pid\_error[pid]} và gọi \texttt{sem\_post(\&irq\_ack)}.
-                    \item \textbf{Bắt tay \& Dừng an toàn:} Worker chờ \texttt{sem\_wait(\&irq\_ack)} mới gỡ \texttt{dma\_req}; \texttt{dma\_unregister\_cpu()} đợi xong hết request trước khi CPU thoát.
-                \end{itemize}
-            \end{block}
+% SLIDE 4.2: CƠ CHẾ NGẮT ĐỊNH HƯỚNG (SIGRTMIN) & BẮT TAY AN TOÀN
+\begin{frame}{4.2 Cơ chế Ngắt Định hướng (\texttt{SIGRTMIN}) \& Bắt tay An toàn}
+    \begin{columns}[T, onlytextwidth]
+        \begin{column}{0.51\textwidth}
+            \small
+            \begin{itemize}
+                \item \textbf{Phát ngắt định hướng:} Khi hoàn tất truyền tải hoặc phát sinh lỗi, bộ điều khiển DMA gửi tín hiệu ngắt thời gian thực (\texttt{SIGRTMIN}) về chính xác lõi CPU đã khởi tạo yêu cầu, loại bỏ hoàn toàn kiểm tra vòng (\textit{polling}).
+                \vspace{0.12cm}
+                \item \textbf{Xử lý ngắt an toàn (\textit{Async-Signal-Safe}):} Trình phục vụ ngắt (ISR) chỉ ghi nhận trạng thái tối thiểu và báo hiệu hoàn tất thay vì gọi các thao tác khóa phức tạp hay I/O, tránh xung đột với luồng chính.
+                \vspace{0.12cm}
+                \item \textbf{Đồng bộ bắt tay \& Dừng hệ thống:} Luồng nền chỉ thu hồi yêu cầu sau khi CPU đã xác nhận nhận ngắt, và luôn đợi hoàn tất mọi tác vụ đang dở trước khi dừng CPU.
+            \end{itemize}
         \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{block}{\small Tích hợp Memory \& Scheduler (\texttt{libmem.c}, \texttt{os.c})}
-                \small
-                \begin{itemize}
-                    \item \textbf{Chống Data Hazard:} Kiểm tra \texttt{dma\_regions\_busy()} / \texttt{dma\_address\_busy()} trước \texttt{read}, \texttt{write}, \texttt{free}, \texttt{copy\_*} và \texttt{free\_pcb\_memph()}.
-                    \item \textbf{Cơ chế \texttt{-EAGAIN} (No Busy-Wait):} Nếu vùng nhớ đang bận DMA $\rightarrow$ trả \texttt{-EAGAIN}, \texttt{cpu.c} lùi \texttt{pc-{}-} và \texttt{os.c} đặt \texttt{time\_left = 0} nhường CPU.
-                    \item \textbf{Xử lý lỗi truyền:} CPU kiểm tra \texttt{dma\_take\_error(pid)} để hủy tiến trình nếu DMA báo lỗi.
-                \end{itemize}
-            \end{block}
+        \begin{column}{0.46\textwidth}
+            \centering
+            \begin{tikzpicture}[
+                >=Stealth,
+                font=\scriptsize,
+                hdr/.style={
+                    rectangle, rounded corners=4pt, draw=bkdark, fill=bkprimary,
+                    text=white, font=\scriptsize\bfseries, minimum width=2.45cm,
+                    minimum height=0.6cm, align=center
+                },
+                act/.style={
+                    rectangle, rounded corners=3.5pt, line width=0.8pt,
+                    text width=2.3cm, align=center, inner sep=3.5pt, font=\tiny
+                }
+            ]
+                \node[hdr] (dma) {Luồng DMA nền};
+                \node[hdr, right=1.05cm of dma] (cpu) {CPU khởi tạo (ISR)};
+
+                % Lifelines
+                \draw[dashed, line width=0.8pt, color=bkslate!70] (dma.south) -- ++(0,-4.42) coordinate (dmaEnd);
+                \draw[dashed, line width=0.8pt, color=bkslate!70] (cpu.south) -- ++(0,-4.42) coordinate (cpuEnd);
+
+                % Step 1
+                \node[act, draw=bkprimary, fill=bklight] (d1) at ($(dma.south)+(0,-0.62)$) {
+                    \textbf{1. Xong truyền / Lỗi}\\Định tuyến về CPU gốc
+                };
+
+                % Arrow: SIGRTMIN
+                \draw[->, line width=1pt, color=bkprimary]
+                    ($(dma.south)+(0,-1.32)$) -- node[above=1pt, font=\tiny\bfseries, color=bkprimary] {\texttt{SIGRTMIN} (IRQ)}
+                    ($(cpu.south)+(0,-1.32)$);
+
+                % Step 2
+                \node[act, draw=bkamber, fill=bkamberbg] (c1) at ($(cpu.south)+(0,-2.02)$) {
+                    \textbf{2. ISR an toàn}\\Ghi trạng thái tối thiểu\\(\textit{Async-Signal-Safe})
+                };
+
+                % Arrow: ACK
+                \draw[->, line width=1pt, color=bksafe]
+                    ($(cpu.south)+(0,-2.95)$) -- node[above=1pt, font=\tiny\bfseries, color=bksafe] {Xác nhận (\texttt{ACK})}
+                    ($(dma.south)+(0,-2.95)$);
+
+                % Step 3
+                \node[act, draw=bksafe, fill=bksafebg] (d2) at ($(dma.south)+(0,-3.72)$) {
+                    \textbf{3. Thu hồi an toàn}\\Mở khóa vùng nhớ bận\\\& giải phóng yêu cầu
+                };
+            \end{tikzpicture}
         \end{column}
     \end{columns}
 \end{frame}
 
-% SLIDE 4.3: KIỂM THỬ & DEMO PHẦN 4 (1/4)
-\begin{frame}{4.3 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (1/4)}
+% SLIDE 4.3: PHỐI HỢP DMA - BỘ NHỚ - BỘ LẬP LỊCH & CƠ CHẾ -EAGAIN
+\begin{frame}{4.3 Phối hợp DMA -- Bộ nhớ -- Bộ lập lịch \& Cơ chế \texttt{-EAGAIN}}
+    \small
+    \begin{itemize}
+        \item \textbf{Chống xung đột dữ liệu (\textit{Data Hazard}):} Hệ thống kiểm tra trạng thái bận truyền DMA của vùng nhớ trước khi cho phép tiến trình thực hiện thao tác đọc, ghi hoặc giải phóng vùng nhớ đó.
+        \item \textbf{Nhường CPU chủ động (\texttt{-EAGAIN} --- Không Busy-Wait):} Khi tiến trình truy cập vùng nhớ đang bận DMA, hệ thống trả trạng thái tạm hoãn, giữ nguyên bộ đếm lệnh để thực thi lại sau và chủ động nhường lượt CPU cho tiến trình khác thay vì đứng chờ lãng phí.
+        \item \textbf{Xử lý lỗi truyền tải phần cứng:} Sau mỗi chu kỳ ngắt, hệ thống kiểm tra trạng thái lỗi gắn với tiến trình để kịp thời hủy bỏ tác vụ gặp sự cố phần cứng.
+    \end{itemize}
+    \vspace{0.18cm}
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        font=\scriptsize,
+        cbox/.style={
+            rectangle, rounded corners=5pt, line width=0.9pt,
+            minimum height=1.08cm, align=center, inner sep=4.5pt
+        }
+    ]
+        \node[cbox, draw=bkslate, fill=bkslate!10, text width=2.4cm] (acc) {
+            \textbf{Tiến trình truy cập}\\[1pt]
+            \tiny Đọc / Ghi / Giải phóng\\[-1pt]\tiny vùng nhớ
+        };
+
+        \node[cbox, draw=bkprimary, fill=bklight, text width=2.6cm, right=0.8cm of acc] (chk) {
+            \textbf{\color{bkdark}Kiểm tra vùng bận}\\[1pt]
+            \tiny Xác minh vùng nhớ có\\[-1pt]\tiny đang truyền DMA?
+        };
+
+        \node[cbox, draw=bksafe, fill=bksafebg, text width=2.5cm, right=1.0cm of chk] (ok) {
+            \textbf{\color{bksafe}Thực thi bình thường}\\[1pt]
+            \tiny Dữ liệu nhất quán,\\[-1pt]\tiny không Data Hazard
+        };
+
+        \node[cbox, draw=bkamber, fill=bkamberbg, text width=6.15cm, minimum height=0.82cm,
+              below=0.58cm of $(acc.south)!0.5!(chk.south)$] (yield) {
+            \textbf{\color{bkamber}Trả \texttt{-EAGAIN}: Giữ nguyên lệnh \& Nhường CPU (MLQ)}\\[1pt]
+            \tiny Tiến trình chờ lượt sau --- không chiếm dụng CPU (\textit{No Busy-Wait})
+        };
+
+        \draw[->, line width=1pt, color=bkdark] (acc) -- (chk);
+        \draw[->, line width=1pt, color=bksafe] (chk) -- node[above=2pt, font=\tiny\bfseries, color=bksafe] {Rảnh} (ok);
+        \draw[->, line width=1pt, color=bkamber]
+            (chk.south) -- node[right=2pt, font=\tiny\bfseries, color=bkamber] {Đang bận DMA} (chk.south |- yield.north);
+        \draw[->, line width=1pt, color=bkprimary, rounded corners=5pt]
+            (acc.south |- yield.north) -- node[left=2pt, font=\tiny\bfseries, color=bkprimary] {Sau IRQ} (acc.south);
+    \end{tikzpicture}
+\end{frame}
+
+% SLIDE 4.4: KIỂM THỬ & DEMO PHẦN 4 (1/4)
+\begin{frame}{4.4 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (1/4)}
     \textbf{Đánh giá hiệu năng giảm tải CPU (Programmed I/O vs. DMA + IRQ):}
     \vspace{0.15cm}
     \begin{table}[h]
@@ -420,7 +937,7 @@
     \textbf{Tiêu chí} & \textbf{CPU (Programmed I/O)} & \textbf{Co-processor DMA + IRQ} \\ \hline
     \textbf{Chiếm dụng CPU} & Bận hoàn toàn suốt vòng lặp đọc/ghi dữ liệu. & Chỉ khởi tạo 1 lần, sau đó chạy song song lệnh khác (\texttt{calc}). \\ \hline
     \textbf{Đồng bộ hoàn tất} & Chờ đồng bộ hoặc kiểm tra vòng (\textit{polling}). & Ngắt bất đồng bộ \texttt{SIGRTMIN}, loại bỏ hoàn toàn \textit{polling}. \\ \hline
-    \textbf{Dữ liệu đa trang} &s CPU tự dịch địa chỉ và lặp từng phần tử. & Tự động cắt \texttt{dma\_segment} tại biên trang \texttt{4096\,B}. \\ \hline
+    \textbf{Dữ liệu đa trang} & CPU tự dịch địa chỉ và lặp từng phần tử. & Tự động cắt \texttt{dma\_segment} tại biên trang \texttt{4096\,B}. \\ \hline
     \textbf{Toàn vẹn dữ liệu} & Tuần tự nên không có xung đột ngầm. & Kiểm tra \texttt{dma\_regions\_busy}, trả \texttt{-EAGAIN} tới khi xong IRQ. \\ \hline
     \textbf{Mở rộng đa nhân} & Khó song song khi nhiều tiến trình copy lớn. & Hàng đợi có \texttt{mutex}, định tuyến ngắt về đúng nhân CPU. \\ \hline
     \end{tabular}
@@ -432,8 +949,8 @@
     \end{beamercolorbox}}
 \end{frame}
 
-% SLIDE 4.3: KIỂM THỬ & DEMO PHẦN 4 (2/4) — DEMO 1
-\begin{frame}{4.3 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (2/4)}
+% SLIDE 4.4: KIỂM THỬ & DEMO PHẦN 4 (2/4) — DEMO 1
+\begin{frame}{4.4 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (2/4)}
     \centering
     \vspace{0.05cm}
     \includegraphics[width=0.94\textwidth, height=0.72\textheight, keepaspectratio]{Picture/Demo_1.png}
@@ -441,8 +958,8 @@
     {\small \textbf{Demo 1:} \texttt{./dma\_testbench} (copy \texttt{512\,B}, \texttt{PASS}) và \texttt{./os os\_dma} (copy \texttt{64\,B} bất đồng bộ, \texttt{ok=1, failed=0}).}
 \end{frame}
 
-% SLIDE 4.3: KIỂM THỬ & DEMO PHẦN 4 (3/4)
-\begin{frame}{4.3 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (3/4)}
+% SLIDE 4.4: KIỂM THỬ & DEMO PHẦN 4 (3/4)
+\begin{frame}{4.4 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (3/4)}
     \textbf{Kết quả thực nghiệm DMA \& Kiểm thử tích hợp tổng thể:}
     \vspace{0.1cm}
     \begin{table}[h]
@@ -466,8 +983,8 @@
     \end{beamercolorbox}}
 \end{frame}
 
-% SLIDE 4.3: KIỂM THỬ & DEMO PHẦN 4 (4/4) — DEMO 2
-\begin{frame}{4.3 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (4/4)}
+% SLIDE 4.4: KIỂM THỬ & DEMO PHẦN 4 (4/4) — DEMO 2
+\begin{frame}{4.4 Kiểm thử \& Demo: Co-processor DMA \& Ngắt IRQ (4/4)}
     \centering
     \vspace{0.05cm}
     \includegraphics[width=0.94\textwidth, height=0.72\textheight, keepaspectratio]{Picture/Demo_2.png}
@@ -478,29 +995,14 @@
 % ==============================================================================
 % TỔNG KẾT & Q&A (1 SLIDE)
 % ==============================================================================
-\section{Tổng kết \& Hỏi đáp}
-
-\begin{frame}{Tổng kết Kết quả Tích hợp Toàn hệ thống}
-    \begin{table}[h]
-    \centering
-    \footnotesize
-    \setlength{\tabcolsep}{5pt}
-    \renewcommand{\arraystretch}{1.18}
-    \begin{tabular}{|l|p{7.8cm}|c|}
-    \hline
-    \textbf{Phân hệ} & \textbf{Kết quả tích hợp \& kiểm chứng} & \textbf{Trạng thái} \\ \hline
-    \textbf{Scheduler \& Mutex} & MLQ 140 mức, Pass 1/Pass 2 chống starvation, \texttt{queue\_lock} đa CPU (\texttt{sched*}, \texttt{sched\_slot\_reset}). & ✓ Đạt \\ \hline
-    \textbf{MMU \& User/Kernel} & Tách miền 64-bit, 3 VMA, cô lập \texttt{mode\_bit}, syscall theo PID (\texttt{os\_syscall*}, \texttt{os\_sc}). & ✓ Đạt \\ \hline
-    \textbf{Paging 64-bit} & Phân trang 5 cấp + Demand Allocation, chạy ổn định cả RAM nhỏ 1K/4K (\texttt{os\_1\_mlq\_paging*}). & ✓ Đạt \\ \hline
-    \textbf{DMA RTL \& IRQ} & Verilator + DPI-C bất đồng bộ, ngắt \texttt{SIGRTMIN}, chống hazard \texttt{-EAGAIN} (\texttt{dma\_testbench}, \texttt{os\_2*}). & ✓ Đạt \\ \hline
-    \end{tabular}
-    \end{table}
-    \par\vspace{0.25cm}
+\begin{frame}
+    \vfill
     \noindent\makebox[\textwidth][c]{%
-    \begin{beamercolorbox}[sep=9pt,center,shadow=true,rounded=true,wd=0.80\textwidth]{palette primary}
-        \Large \textbf{CẢM ƠN THẦY VÀ CÁC BẠN ĐÃ LẮNG NGHE!} \\[0.1cm]
+    \begin{beamercolorbox}[sep=14pt,center,shadow=true,rounded=true,wd=0.82\textwidth]{palette primary}
+        \Large \textbf{CẢM ƠN THẦY VÀ CÁC BẠN ĐÃ LẮNG NGHE!} \\[0.25cm]
         \normalsize Mời Thầy và các bạn đặt câu hỏi (Q\&A)
     \end{beamercolorbox}}
+    \vfill
 \end{frame}
 
 \end{document}
